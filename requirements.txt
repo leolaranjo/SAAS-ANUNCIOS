@@ -1,0 +1,6 @@
+Flask
+requests
+python-dotenv
+Werkzeug
+gunicorn
+psycopg2-binary
