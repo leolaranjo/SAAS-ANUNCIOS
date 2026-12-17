@@ -456,14 +456,14 @@ HTML_TEMPLATE = """
       </div>
       <span class="badge">
         <svg class="icon" aria-hidden="true"><use href="#shield"/></svg>
-        Modo Seguro: PAUSED • Proteção de Trilha
+        Proteção de Trilha
       </span>
     </header>
 
     <main class="workspace">
       <div class="intro">
         <h1>Configurar campanha</h1>
-        <p>Planeje o orçamento e crie uma campanha pausada na Meta.</p>
+        <p>Planeje o orçamento e escolha como publicar sua campanha na Meta.</p>
       </div>
 
       {% if mensagem %}
@@ -698,6 +698,15 @@ HTML_TEMPLATE = """
               </div>
             </fieldset>
 
+            <div class="field">
+              <label for="status_publicacao">Status ao publicar</label>
+              <select id="status_publicacao" name="status_publicacao" aria-describedby="aviso-publicacao">
+                <option value="PAUSED"{% if form.status_publicacao != 'ACTIVE' %} selected{% endif %}>Criar pausada (Recomendado)</option>
+                <option value="ACTIVE"{% if form.status_publicacao == 'ACTIVE' %} selected{% endif %}>Publicar ativa (No ar)</option>
+              </select>
+              <small id="aviso-publicacao">Uma campanha ativa pode começar a gerar gastos assim que a Meta liberar a veiculação.</small>
+            </div>
+
             <label class="override">
               <input type="checkbox" name="forcar_trilha" value="1"{% if form.forcar_trilha %} checked{% endif %}>
               <svg class="icon" aria-hidden="true"><use href="#shield"/></svg>
@@ -709,7 +718,7 @@ HTML_TEMPLATE = """
 
             <button class="submit" type="submit">
               <span class="spinner" aria-hidden="true"></span>
-              <span id="submit-label">Criar campanha (PAUSED)</span>
+              <span id="submit-label">Criar campanha</span>
               <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>
             </button>
           </form>
@@ -1028,6 +1037,13 @@ HTML_TEMPLATE = """
     const locationPreview = document.querySelector('#location-preview');
     const submit = form.querySelector('[type="submit"]');
     const submitLabel = document.querySelector('#submit-label');
+    const publicationStatus = form.elements.status_publicacao;
+    function updateSubmitLabel() {
+      submitLabel.textContent = publicationStatus.value === 'ACTIVE'
+        ? 'Publicar campanha ativa' : 'Criar campanha pausada';
+    }
+    publicationStatus.addEventListener('change', updateSubmitLabel);
+    updateSubmitLabel();
     const dailyPreview = document.querySelector('#daily-preview');
     const datePreview = document.querySelector('#date-preview');
     const paymentPreview = document.querySelector('#payment-preview');
@@ -1123,13 +1139,19 @@ HTML_TEMPLATE = """
         event.preventDefault();
         return;
       }
+      if (publicationStatus.value === 'ACTIVE' && !window.confirm(
+        'Publicar a campanha, o conjunto e o anúncio como ativos? A veiculação poderá gerar gastos assim que a Meta aprovar o anúncio.'
+      )) {
+        event.preventDefault();
+        return;
+      }
       submit.disabled = true;
       submitLabel.textContent = 'Criando campanha na Meta...';
       form.setAttribute('aria-busy', 'true');
     });
     window.addEventListener('pageshow', () => {
       submit.disabled = false;
-      submitLabel.textContent = 'Criar campanha (PAUSED)';
+      updateSubmitLabel();
       form.removeAttribute('aria-busy');
       updatePreview();
     });
@@ -1950,6 +1972,7 @@ def montar_targeting(form, token, avisos):
 
 def ler_formulario(campos):
     form_data = {
+        "status_publicacao": "ACTIVE" if campos.getlist("status_publicacao") == ["ACTIVE"] else "PAUSED",
         "page_id": campos.get("page_id", DEFAULT_PAGE_ID).strip(),
         "default_page_id": DEFAULT_PAGE_ID,
         "titulo_anuncio": campos.get("titulo_anuncio", "").strip(),
@@ -2005,6 +2028,7 @@ def index():
     form_data = ler_formulario(request.form)
     if request.method == "POST":
         cobranca = form_data["cobranca"]
+        status_publicacao = form_data["status_publicacao"]
         forcar_trilha = form_data["forcar_trilha"]
         try:
             for campo in ("age_min", "age_max"):
@@ -2167,25 +2191,25 @@ def index():
             etapas[etapa_atual]["id"] = criar_objeto_meta(account_id, "campaigns", token, etapa_atual, {
                 "name": nome_camp,
                 "objective": objetivo_meta,
-                "status": "PAUSED",
+                "status": status_publicacao,
                 "special_ad_categories": [],
                 "daily_budget": centavos_dia,
                 "bid_strategy": "LOWEST_COST_WITHOUT_CAP",
             })
-            etapas[etapa_atual]["status"] = "Concluída (PAUSED)"
+            etapas[etapa_atual]["status"] = f"Concluída ({status_publicacao})"
 
             etapa_atual = "Conjunto"
             fim_utc = datetime.now(timezone.utc).replace(microsecond=0) + prazo
             etapas[etapa_atual]["id"] = criar_objeto_meta(account_id, "adsets", token, etapa_atual, {
                 "name": f"Conjunto | {titulo}",
                 "campaign_id": etapas["Campanha"]["id"],
-                "status": "PAUSED",
                 "billing_event": "IMPRESSIONS",
                 "end_time": fim_utc.strftime("%Y-%m-%dT%H:%M:%S%z"),
                 "targeting": publico,
                 **conjunto,
+                "status": status_publicacao,
             })
-            etapas[etapa_atual]["status"] = "Concluída (PAUSED)"
+            etapas[etapa_atual]["status"] = f"Concluída ({status_publicacao})"
 
             etapa_atual = "Upload"
             spec = montar_criativo(
@@ -2205,13 +2229,13 @@ def index():
                 "name": titulo,
                 "adset_id": etapas["Conjunto"]["id"],
                 "creative": {"creative_id": etapas["Criativo"]["id"]},
-                "status": "PAUSED",
+                "status": status_publicacao,
             })
-            etapas[etapa_atual]["status"] = "Concluída (PAUSED)"
+            etapas[etapa_atual]["status"] = f"Concluída ({status_publicacao})"
 
             formato = "Vídeo" if extensao in FORMATOS_VIDEO else "Imagem"
             mensagem = (
-                f"Anúncio criado em PAUSED para {g.nome}!\n"
+                f"Anúncio criado em {status_publicacao} para {g.nome}!\n"
                 f"Objetivo: {rotulo_objetivo}\nNome: {nome_camp}\n"
                 f"Criativo: {formato}\nRitmo diário: R$ {orcamento_diario:.2f}/dia\n"
                 f"Término do conjunto: {fim_utc.astimezone():%d/%m/%Y às %H:%M}"
