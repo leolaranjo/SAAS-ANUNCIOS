@@ -99,7 +99,7 @@ HTML_TEMPLATE = """
                   linear-gradient(145deg, #101626 40%, #171c35);
     }
     .shell { width: min(1100px, calc(100% - 48px)); margin: auto; padding: 32px 0 54px; }
-    .topbar, .brand, .badge, .section-title, .row-label, .submit, .summary-title {
+    .topbar, .brand, .section-title, .row-label, .submit, .summary-title {
       display: flex;
       align-items: center;
     }
@@ -129,18 +129,6 @@ HTML_TEMPLATE = """
       stroke-linejoin: round;
     }
     .symbols { position: absolute; width: 0; height: 0; overflow: hidden; }
-    .badge {
-      gap: 8px;
-      padding: 7px 12px;
-      border: 1px solid #385c65;
-      border-radius: 999px;
-      background: #1a323f;
-      color: #b8f4dc;
-      font-size: .75rem;
-      font-weight: 650;
-      line-height: 1.35;
-    }
-    .badge .icon { width: 16px; height: 16px; }
     .workspace {
       overflow: clip;
       border: 1px solid #cdd6e8;
@@ -424,7 +412,6 @@ HTML_TEMPLATE = """
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
     <symbol id="spark" viewBox="0 0 24 24"><path d="M12 2 14.8 9.2 22 12l-7.2 2.8L12 22l-2.8-7.2L2 12l7.2-2.8L12 2Z"/></symbol>
-    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></symbol>
     <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 7h4m4 0h8M4 17h8m4 0h4M8 4v6m8 4v6"/></symbol>
     <symbol id="chart" viewBox="0 0 24 24"><path d="M4 4v16h16M8 15l4-4 3 2 5-6"/></symbol>
     <symbol id="pix" viewBox="0 0 24 24"><path d="m12 3 9 9-9 9-9-9 9-9Z"/><path d="m7 12 5-4 5 4-5 4-5-4Z"/></symbol>
@@ -448,10 +435,6 @@ HTML_TEMPLATE = """
         <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#spark"/></svg></span>
         <span>Advantage+ Studio</span>
       </div>
-      <span class="badge">
-        <svg class="icon" aria-hidden="true"><use href="#shield"/></svg>
-        Público aberto
-      </span>
     </header>
 
     <main class="workspace">
@@ -506,7 +489,7 @@ HTML_TEMPLATE = """
             </fieldset>
 
             <fieldset class="audience">
-              <legend>Público aberto · Foco no vídeo</legend>
+              <legend>Localização</legend>
               <div class="pair">
                 <div class="field">
                   <label for="loc_cidade">Cidade</label>
@@ -517,7 +500,7 @@ HTML_TEMPLATE = """
                   <input id="loc_estado" name="loc_estado" value="{{ form.loc_estado }}" placeholder="Ex.: AL" maxlength="60">
                 </div>
               </div>
-              <small>Informe uma cidade ou um estado. Com ambos, o estado serve apenas para identificar a cidade. Novos conjuntos não restringem idade, gênero ou interesses.</small>
+              <small>Informe uma cidade ou um estado. Se preencher ambos, o estado ajuda a identificar a cidade.</small>
             </fieldset>
             <small>Orçamento e prazo valem para novas estruturas. Campanhas e conjuntos reutilizados mantêm o orçamento, a validade, o público e o status atuais.</small>
 
@@ -682,7 +665,6 @@ HTML_TEMPLATE = """
           <dl aria-live="polite">
             <div><dt>Objetivo</dt><dd id="objective-preview">—</dd></div>
             <div><dt>Destino</dt><dd id="destination-preview">—</dd></div>
-            <div><dt>Público de novos grupos</dt><dd>Aberto</dd></div>
             <div><dt>Localização</dt><dd id="location-preview">—</dd></div>
             <div>
               <dt>Orçamento diário estimado</dt>
@@ -2066,6 +2048,14 @@ def resolver_publico(form, token):
     return {"geo_locations": {area: [{"key": chave}]}}, rotulo
 
 
+def nome_para_resumo(item):
+    """Limpa rótulos antigos só na apresentação, sem renomear objetos da Meta."""
+    nome = re.sub(r"\b(?:(?:estratégia de )?público aberto|aberto|foco no v[ií]deo)\b",
+                  "", item.get("name") or "", flags=re.IGNORECASE)
+    partes = (parte.strip(" ·-") for parte in nome.split("|"))
+    return " | ".join(filter(None, partes)) or str(item["id"])
+
+
 def campanha_objetivo(conta, token, objetivo):
     candidatas = []
     for item in paginas_meta(f"{conta}/campaigns", token,
@@ -2295,7 +2285,7 @@ def index():
                 orcamento_novo = f"R$ {orcamento_diario:.2f}/dia"
                 if campanha:
                     campanha_id = str(campanha["id"])
-                    nome_camp = campanha.get("name") or campanha_id
+                    nome_camp = nome_para_resumo(campanha)
                     etapas["Campanha"].update(id=campanha_id, status=f"Reutilizada ({campanha['status']})")
                     orcamento_campanha = any(int(campanha.get(k) or 0) > 0
                                              for k in ("daily_budget", "lifetime_budget"))
@@ -2315,7 +2305,7 @@ def index():
                 grupo, numero = grupo_disponivel(campanha_id, token, publico)
                 if grupo:
                     grupo_id = str(grupo["id"])
-                    nome_grupo = grupo.get("name") or grupo_id
+                    nome_grupo = nome_para_resumo(grupo)
                     etapas["Conjunto"].update(id=grupo_id, status=f"Reutilizado ({grupo['status']})")
                     detalhe = "Mantidos público, orçamento e programação existentes."
                     if grupo.get("end_time"):
@@ -2323,7 +2313,7 @@ def index():
                     if grupo["status"] == "PAUSED":
                         avisos.append("O conjunto permanece pausado.")
                 else:
-                    nome_grupo = f"Aberto | {local} | Grupo {numero}"
+                    nome_grupo = f"{local} | Grupo {numero}"
                     fim_utc = datetime.now(timezone.utc).replace(microsecond=0) + prazo
                     dados_grupo = {
                         "name": nome_grupo, "campaign_id": campanha_id, "billing_event": "IMPRESSIONS",

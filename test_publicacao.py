@@ -80,6 +80,16 @@ class Publicacao(TestCase):
         self.assertEqual(set(self.criados), {"adcreatives", "ads"})
         self.assertEqual(self.criados["ads"]["adset_id"], "20")
 
+    def test_resumo_de_estruturas_antigas(self):
+        self.camp["name"] = "Estratégia de Público Aberto | Tráfego"
+        self.grupo["name"] = "Aberto | Maceió / Alagoas | Grupo 1"
+        pagina = self.client.get("/").get_data(as_text=True)
+        resumo = self.enviar()
+        self.assertNotRegex(pagina + resumo, r"(?i)\baberto\b|foco no v[ií]deo")
+        self.assertIn("Campanha: Tráfego", resumo)
+        self.assertIn("Conjunto: Maceió / Alagoas | Grupo 1", resumo)
+        self.assertEqual(set(self.criados), {"adcreatives", "ads"})
+
     def test_paginas_e_grupo_cheio(self):
         for url in ("act_123/campaigns", "10/adsets", "20/ads"):
             self.paginas[url+"p2"] = self.paginas[url]
@@ -87,7 +97,7 @@ class Publicacao(TestCase):
         self.paginas["20/ads"]["data"] = [dict(id="77", adset_id="20", status="ACTIVE")]
         self.enviar()
         self.assertNotIn("campaigns", self.criados)
-        self.assertIn("Grupo 2", self.criados["adsets"]["name"])
+        self.assertEqual(self.criados["adsets"]["name"], "Maceió / Alagoas | Grupo 2")
         self.assertNotIn("daily_budget", self.criados["adsets"])
         self.assertEqual(self.criados["ads"]["adset_id"], "21")
 
@@ -98,7 +108,7 @@ class Publicacao(TestCase):
         self.enviar()
         self.assertEqual(self.criados["ads"]["adset_id"], "22")
 
-    def test_nova_campanha_e_publico_aberto(self):
+    def test_nova_campanha_e_segmentacao_geografica(self):
         self.paginas["act_123/campaigns"]["data"] = [
             dict(self.camp, status="ARCHIVED"), dict(self.camp, status="DELETED"),
             dict(self.camp, status="ACTIVE", objective="OUTCOME_SALES")]
@@ -107,7 +117,8 @@ class Publicacao(TestCase):
         self.assertEqual(self.criados["campaigns"]["objective"], "OUTCOME_TRAFFIC")
         self.assertEqual(self.criados["adsets"]["targeting"], self.grupo["targeting"])
         self.assertEqual(self.criados["ads"]["status"], "PAUSED")
-        self.assertIn("Grupo 1", self.criados["adsets"]["name"])
+        self.assertEqual(self.criados["campaigns"]["name"], "ADV+ | OUTCOME_TRAFFIC")
+        self.assertEqual(self.criados["adsets"]["name"], "Maceió / Alagoas | Grupo 1")
 
     def test_estado_diferente_e_orcamento_conjunto(self):
         self.camp.pop("daily_budget")
