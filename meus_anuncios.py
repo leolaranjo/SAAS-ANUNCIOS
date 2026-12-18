@@ -79,17 +79,49 @@ def consultar_anuncios(conta, token, periodo, cursor):
     return dict(anuncios=anuncios, cursor=proximo)
 
 
+def _pais_do_anuncio(conta, token, item):
+    grupo_id = str(item["adset_id"])
+    campanha_id = str(item.get("campaign_id"))
+    if not re.fullmatch("[0-9]+", campanha_id):
+        raise FalhaAnuncio("Não foi possível confirmar a campanha deste anúncio.", 409)
+    grupo = _meta(grupo_id, token, params={"fields": "id,account_id,campaign_id,status"})
+    if (str(grupo.get("id")) != grupo_id or str(grupo.get("account_id")) != conta[4:]
+            or str(grupo.get("campaign_id")) != campanha_id):
+        raise FalhaAnuncio("O conjunto não corresponde à sua conta e campanha.", 403)
+    campanha = _meta(campanha_id, token, params={"fields": "id,account_id,status"})
+    if str(campanha.get("id")) != campanha_id or str(campanha.get("account_id")) != conta[4:]:
+        raise FalhaAnuncio("A campanha não corresponde à sua conta.", 403)
+    if any(pai.get("status") not in ("ACTIVE", "PAUSED") for pai in (grupo, campanha)):
+        raise FalhaAnuncio("O conjunto ou a campanha não permite ativação. Verifique na Meta.", 409)
+    return grupo, campanha
+
+
 def mudar_status(conta, token, anuncio, status):
     # O token global pode acessar várias contas. A lista enviada ao navegador
     # não é prova de propriedade. adset_id distingue anúncio de campanha/conjunto.
-    item = _meta(anuncio, token, params={"fields": "id,account_id,adset_id,status"})
+    item = _meta(anuncio, token, params={"fields": "id,account_id,adset_id,campaign_id,status"})
     if (str(item.get("id")) != anuncio or str(item.get("account_id")) != conta[4:]
             or not re.fullmatch("[0-9]+", str(item.get("adset_id")))):
         raise FalhaAnuncio("Este anúncio não pertence à sua conta.", 403)
     if item.get("status") not in ("ACTIVE", "PAUSED"):
         raise FalhaAnuncio("O status mudou. Atualize a lista para conferir.", 409)
-    if item["status"] != status:
-        resultado = _meta(anuncio, token, dados={"status": status})
-        if resultado.get("success") is not True:
-            raise FalhaAnuncio("A Meta não confirmou a alteração. Atualize a lista.")
+    # Valide toda a hierarquia antes do primeiro POST. Libere a campanha por
+    # último para não reativar outros anúncios se a atualização inicial falhar.
+    objetos = [item]
+    if status == "ACTIVE":
+        objetos.extend(_pais_do_anuncio(conta, token, item))
+    alterados = 0
+    for objeto in objetos:
+        if objeto["status"] == status:
+            continue
+        try:
+            resultado = _meta(str(objeto["id"]), token, dados={"status": status})
+            if resultado.get("success") is not True:
+                raise FalhaAnuncio("A Meta não confirmou a alteração. Atualize a lista.")
+        except FalhaAnuncio as erro:
+            if alterados:
+                raise FalhaAnuncio(f"Ativação parcial. Atualize a lista e confira a entrega. {erro}",
+                                   erro.codigo) from erro
+            raise
+        alterados += 1
     return dict(status=status)

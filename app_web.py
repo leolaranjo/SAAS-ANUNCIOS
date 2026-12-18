@@ -3,7 +3,6 @@ from contextlib import contextmanager
 from threading import Lock
 from decimal import Decimal, InvalidOperation
 import logging
-import math
 import secrets
 from hmac import compare_digest
 from banco_dados import conectar, criar_tabelas
@@ -32,7 +31,7 @@ load_dotenv()
 DEFAULT_TOKEN = os.getenv("META_ACCESS_TOKEN", "")
 DEFAULT_ACCOUNT_ID = os.getenv("META_AD_ACCOUNT_ID", "")
 DEFAULT_PAGE_ID = os.getenv("META_PAGE_ID", "").strip()
-API_VERSION = "v21.0"
+API_VERSION = "v24.0"
 
 app = Flask(__name__)
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
@@ -220,7 +219,7 @@ HTML_TEMPLATE = """
       font-size: .8rem;
     }
     .page-detected a { color: inherit; font-weight: 700; }
-    .pair, .payments { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; }
     .chips[hidden] { display: none; }
     .chip {
@@ -303,23 +302,10 @@ HTML_TEMPLATE = """
     fieldset { min-width: 0; margin: 0; }
     fieldset:not(.audience) { padding: 0; border: 0; }
     legend { margin-bottom: 7px; padding: 0; }
-    .payment {
-      display: flex;
-      align-items: center;
-      gap: 9px;
-      min-height: 60px;
-      padding: 9px 11px;
-      border: 1px solid var(--line);
-      border-radius: 11px;
-      cursor: pointer;
-      transition: background .16s, border-color .16s;
-    }
-    .payment:has(input:checked) { border-color: #7973e5; background: #f1efff; }
-    .payment .icon { color: var(--accent); }
-    .payment strong, .payment small, .override strong, .override small { display: block; }
-    .payment strong, .override strong { font-size: .85rem; }
-    .payment small, .override small { margin-top: 2px; color: var(--muted); font-size: .75rem; line-height: 1.4; }
-    .payment input, .override input { flex: none; margin: 0; accent-color: var(--accent); }
+    .override strong, .override small { display: block; }
+    .override strong { font-size: .85rem; }
+    .override small { margin-top: 2px; color: var(--muted); font-size: .75rem; line-height: 1.4; }
+    .override input { flex: none; margin: 0; accent-color: var(--accent); }
     .override {
       display: flex;
       align-items: center;
@@ -402,7 +388,6 @@ HTML_TEMPLATE = """
       .pair { grid-template-columns: minmax(0, 1fr); }
     }
     @media (max-width: 380px) {
-      .payments { grid-template-columns: minmax(0, 1fr); }
     }
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -414,8 +399,6 @@ HTML_TEMPLATE = """
     <symbol id="spark" viewBox="0 0 24 24"><path d="M12 2 14.8 9.2 22 12l-7.2 2.8L12 22l-2.8-7.2L2 12l7.2-2.8L12 2Z"/></symbol>
     <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 7h4m4 0h8M4 17h8m4 0h4M8 4v6m8 4v6"/></symbol>
     <symbol id="chart" viewBox="0 0 24 24"><path d="M4 4v16h16M8 15l4-4 3 2 5-6"/></symbol>
-    <symbol id="pix" viewBox="0 0 24 24"><path d="m12 3 9 9-9 9-9-9 9-9Z"/><path d="m7 12 5-4 5 4-5 4-5-4Z"/></symbol>
-    <symbol id="card" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18M7 15h3"/></symbol>
     <symbol id="alert" viewBox="0 0 24 24"><path d="M12 3 2 21h20L12 3Zm0 7v4m0 3h.01"/></symbol>
     <symbol id="check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
     <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h15m-6-6 6 6-6 6"/></symbol>
@@ -502,16 +485,16 @@ HTML_TEMPLATE = """
               </div>
               <small>Informe uma cidade ou um estado. Se preencher ambos, o estado ajuda a identificar a cidade.</small>
             </fieldset>
-            <small>Orçamento e prazo valem para novas estruturas. Campanhas e conjuntos reutilizados mantêm o orçamento, a validade, o público e o status atuais.</small>
+            <small>Se a campanha já tiver orçamento, ele será compartilhado. Se o conjunto for reutilizado, o orçamento e o prazo existentes serão mantidos.</small>
 
             <div class="pair">
               <div class="field">
-                <label for="valor_total">Valor total (R$)</label>
-                <input id="valor_total" type="number" step="0.01" min="1" name="valor_total" value="{{ form.valor_total }}" placeholder="300,00" inputmode="decimal" required>
+                <label for="orcamento_diario">Quanto investir por dia (R$)</label>
+                <input id="orcamento_diario" type="number" step="0.01" min="1" name="orcamento_diario" value="{{ form.orcamento_diario }}" placeholder="30,00" inputmode="decimal" required>
               </div>
               <div class="field">
-                <label for="dias">Duração em dias</label>
-                <input id="dias" type="number" min="1" name="dias" value="{{ form.dias }}" placeholder="5" inputmode="numeric" required>
+                <label for="dias">Por quantos dias? — opcional, você pode pausar quando quiser em Meus Anúncios</label>
+                <input id="dias" type="number" min="1" name="dias" value="{{ form.dias }}" placeholder="Sem data de término" inputmode="numeric">
                 <div class="chips" id="dias-chips" role="group" aria-label="Atalhos de duração em dias" hidden>
                   {% for dias in (3, 5, 7, 15, 30) %}
                     <button class="chip" type="button" data-target="dias" data-value="{{ dias }}" aria-pressed="false">{{ dias }}d</button>
@@ -624,29 +607,13 @@ HTML_TEMPLATE = """
               </div>
             </section>
 
-            <fieldset>
-              <legend>Modo de cobrança</legend>
-              <div class="payments">
-                <label class="payment">
-                  <input type="radio" name="cobranca" value="pre_pago" {% if form.cobranca != 'pos_pago' %}checked{% endif %}>
-                  <svg class="icon" aria-hidden="true"><use href="#pix"/></svg>
-                  <span><strong>Pré-pago</strong><small>Pix</small></span>
-                </label>
-                <label class="payment">
-                  <input type="radio" name="cobranca" value="pos_pago" {% if form.cobranca == 'pos_pago' %}checked{% endif %}>
-                  <svg class="icon" aria-hidden="true"><use href="#card"/></svg>
-                  <span><strong>Pós-pago</strong><small>Cartão de crédito</small></span>
-                </label>
-              </div>
-            </fieldset>
-
             <div class="field">
               <label for="status_publicacao">Status ao publicar</label>
               <select id="status_publicacao" name="status_publicacao" aria-describedby="aviso-publicacao">
                 <option value="PAUSED"{% if form.status_publicacao != 'ACTIVE' %} selected{% endif %}>Criar pausada (Recomendado)</option>
                 <option value="ACTIVE"{% if form.status_publicacao == 'ACTIVE' %} selected{% endif %}>Publicar ativa (No ar)</option>
               </select>
-              <small id="aviso-publicacao">Ativar o anúncio pode gerar gastos. Uma campanha ou conjunto pausado continuará pausado.</small>
+              <small id="aviso-publicacao">Sem prazo, um novo conjunto poderá continuar gerando gastos até a pausa. Ative apenas quando estiver pronto.</small>
             </div>
 
             <button class="submit" type="submit">
@@ -667,18 +634,15 @@ HTML_TEMPLATE = """
             <div><dt>Destino</dt><dd id="destination-preview">—</dd></div>
             <div><dt>Localização</dt><dd id="location-preview">—</dd></div>
             <div>
-              <dt>Orçamento diário estimado</dt>
+              <dt>Orçamento diário informado</dt>
               <dd class="daily" id="daily-preview">—</dd>
             </div>
             <div>
-              <dt>Período estimado</dt>
+              <dt>Prazo para novo conjunto</dt>
               <dd id="date-preview">—</dd>
             </div>
-            <div>
-              <dt>Modo de cobrança</dt>
-              <dd id="payment-preview">{{ 'Pós-pago (Cartão)' if form.cobranca == 'pos_pago' else 'Pré-pago (Pix)' }}</dd>
-            </div>
           </dl>
+          <p>O pagamento dos anúncios é cobrado direto na sua conta da Meta (saldo ou cartão cadastrado lá).</p>
           <figure class="media-preview" data-media-preview hidden>
             <img alt="Resumo da imagem do anúncio" hidden>
             <video controls muted playsinline preload="metadata" aria-label="Resumo do vídeo do anúncio" hidden></video>
@@ -693,7 +657,7 @@ HTML_TEMPLATE = """
 
   <script>
     const form = document.querySelector('#campaign-form');
-    const total = form.elements.valor_total;
+    const dailyBudget = form.elements.orcamento_diario;
     const days = form.elements.dias;
     const chips = form.querySelectorAll('.chip');
     const creativeFile = form.elements.criativo_arquivo;
@@ -973,7 +937,6 @@ HTML_TEMPLATE = """
     updateSubmitLabel();
     const dailyPreview = document.querySelector('#daily-preview');
     const datePreview = document.querySelector('#date-preview');
-    const paymentPreview = document.querySelector('#payment-preview');
     const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
     const date = new Intl.DateTimeFormat('pt-BR');
 
@@ -989,20 +952,17 @@ HTML_TEMPLATE = """
       updateObjective();
       updateAudience();
       const duration = days.valueAsNumber;
-      const amount = total.valueAsNumber;
+      const amount = dailyBudget.valueAsNumber;
       const validDays = Number.isInteger(duration) && duration > 0;
-      const estimate = amount / duration;
-      dailyPreview.textContent = validDays && amount > 0 && Number.isFinite(estimate)
-        ? money.format(estimate) + '/dia' : '—';
+      dailyPreview.textContent = amount > 0 && Number.isFinite(amount)
+        ? money.format(amount) + '/dia' : '—';
 
       const start = new Date();
       const end = new Date(start);
       if (validDays) end.setDate(start.getDate() + duration);
       datePreview.textContent = validDays && Number.isFinite(end.getTime())
-        ? 'Hoje (' + date.format(start) + ') a ' + date.format(end) : '—';
-
-      paymentPreview.textContent = form.elements.cobranca.value === 'pos_pago'
-        ? 'Pós-pago (Cartão)' : 'Pré-pago (Pix)';
+        ? 'Hoje (' + date.format(start) + ') a ' + date.format(end)
+        : days.value || days.validity.badInput ? 'Prazo inválido' : 'Sem data de término';
 
       for (const chip of chips) {
         const current = form.elements[chip.dataset.target].value.trim();
@@ -1026,7 +986,9 @@ HTML_TEMPLATE = """
         return;
       }
       if (publicationStatus.value === 'ACTIVE' && !window.confirm(
-        'Publicar o anúncio ativo? Estruturas reutilizadas mantêm o orçamento e a programação existentes. A veiculação poderá gerar gastos assim que a Meta aprovar o anúncio.'
+        'Publicar o anúncio ativo? Orçamento informado: ' + dailyPreview.textContent +
+        '. Prazo para novo conjunto: ' + datePreview.textContent +
+        '. Estruturas reutilizadas mantêm o orçamento e a programação existentes. A veiculação poderá gerar gastos.'
       )) {
         event.preventDefault();
         return;
@@ -1459,7 +1421,7 @@ def admin():
 def consultar_metricas_meta(conta, token, periodo):
     try:
         resposta = requests.get(
-            f"https://graph.facebook.com/v24.0/{conta}/insights",
+            f"https://graph.facebook.com/{API_VERSION}/{conta}/insights",
             headers={"Authorization": f"Bearer {token}"},
             params={"fields": "account_currency,cpc,clicks,spend", "level": "account",
                     "date_preset": periodo},
@@ -1644,22 +1606,6 @@ def api_pixels():
     if pixels is None:
         return jsonify(ok=False, pixels=[], erro="Não foi possível consultar os Pixels na Meta."), 502
     return jsonify(ok=True, pixels=pixels, erro="")
-
-
-def consultar_status_financeiro(account_id, token):
-    """Lê funding_source_details (saldo pré-pago exibido) e balance da conta."""
-    url = f"https://graph.facebook.com/{API_VERSION}/{account_id}"
-    params = {"fields": "balance,funding_source_details", "access_token": token}
-    try:
-        resp = requests.get(url, params=params, timeout=15).json()
-        if "error" in resp:
-            return None, None
-        detalhes = resp.get("funding_source_details", {})
-        display_saldo = detalhes.get("display_string")
-        balance_reais = int(resp.get("balance", 0)) / 100
-        return display_saldo, balance_reais
-    except requests.RequestException:
-        return None, None
 
 
 class ErroMeta(Exception):
@@ -2098,11 +2044,24 @@ def ativos_conjunto(conjunto_id, token):
     return len(ativos)
 
 
+def resumo_verba(campanha, grupo):
+    for origem, dados in (("do conjunto", grupo), ("compartilhado da campanha", campanha)):
+        if not dados:
+            continue
+        diario = int(dados.get("daily_budget") or 0)
+        if diario > 0:
+            reais = f"{diario // 100},{diario % 100:02d}"
+            return f"Orçamento diário {origem} mantido: R$ {reais}/dia."
+        if int(dados.get("lifetime_budget") or 0) > 0:
+            return f"Orçamento total {origem} mantido. Não há valor diário fixo."
+    return "Orçamento existente mantido. A Meta não informou o valor diário."
+
+
 def grupo_disponivel(campanha_id, token, publico):
     grupos = {}
     numero = 0
     for item in paginas_meta(f"{campanha_id}/adsets", token,
-                             "id,campaign_id,name,status,targeting,end_time", "Busca de conjuntos"):
+                             "id,campaign_id,name,status,targeting,end_time,daily_budget,lifetime_budget", "Busca de conjuntos"):
         if item.get("status") in ("DELETED", "ARCHIVED"):
             continue
         if (item.get("status") not in ("ACTIVE", "PAUSED") or not item.get("id")
@@ -2164,9 +2123,8 @@ def ler_formulario(campos):
         "opcoes_cta": OPCOES_CTA,
         "loc_cidade": " ".join(campos.get("loc_cidade", "").split()),
         "loc_estado": " ".join(campos.get("loc_estado", "").split()),
-        "valor_total": campos.get("valor_total", ""),
+        "orcamento_diario": campos.get("orcamento_diario", ""),
         "dias": campos.get("dias", ""),
-        "cobranca": campos.get("cobranca", "pre_pago"),
     }
 
     return form_data
@@ -2190,7 +2148,6 @@ def index():
     etapas = {}
     form_data = ler_formulario(request.form)
     if request.method == "POST":
-        cobranca = form_data["cobranca"]
         status_publicacao = form_data["status_publicacao"]
         try:
             if not (form_data["loc_cidade"] or form_data["loc_estado"]):
@@ -2202,20 +2159,23 @@ def index():
             )
 
         try:
-            valor_total = float(form_data["valor_total"].replace(",", "."))
-            dias = int(form_data["dias"])
-            if not math.isfinite(valor_total) or valor_total <= 0 or dias <= 0:
+            valor = form_data["orcamento_diario"].strip().replace(",", ".")
+            if not re.fullmatch(r"[0-9]{1,15}(?:\.[0-9]{1,2})?", valor):
                 raise ValueError
-            orcamento_diario = round(valor_total / dias, 2)
-            centavos_dia = int(round(orcamento_diario * 100))
-            if centavos_dia <= 0:
+            centavos_dia = int(Decimal(valor) * 100)
+            if centavos_dia < 100:
                 raise ValueError
-            prazo = timedelta(days=dias, minutes=1)
-            datetime.now(timezone.utc) + prazo
+            prazo = None
+            dias = form_data["dias"].strip()
+            if dias:
+                if not re.fullmatch("[0-9]+", dias) or int(dias) < 1:
+                    raise ValueError
+                prazo = timedelta(days=int(dias))
+                datetime.now(timezone.utc) + prazo
         except (ValueError, OverflowError):
             return render_template_string(
                 HTML_TEMPLATE,
-                mensagem="Informe um valor total e um número de dias válidos, com orçamento diário de pelo menos R$ 0,01.",
+                mensagem="Informe pelo menos R$ 1,00 por dia. Use dias inteiros positivos ou deixe o prazo em branco.",
                 is_erro=True,
                 form=form_data,
             )
@@ -2261,15 +2221,6 @@ def index():
             )
         form_data["page_id"] = page_id
 
-        # Checagem financeira (Pix)
-        aviso_saldo = ""
-        if cobranca == "pre_pago":
-            display_saldo, balance_reais = consultar_status_financeiro(account_id, token)
-            if display_saldo:
-                aviso_saldo = f"\n[PIX / CONTA] Informação da Meta: {display_saldo}"
-            elif balance_reais is not None:
-                aviso_saldo = f"\n[PIX / CONTA] Saldo/Fatura retornado pela API: R$ {balance_reais:.2f}"
-
         titulo = form_data["titulo_anuncio"]
         avisos = []
         g.execucao_meta = uuid4().hex
@@ -2282,23 +2233,20 @@ def index():
             with reservar_publicacao(account_id, objetivo_meta):
                 etapa_atual = "Campanha"
                 campanha = campanha_objetivo(account_id, token, objetivo_meta)
-                orcamento_novo = f"R$ {orcamento_diario:.2f}/dia"
                 if campanha:
                     campanha_id = str(campanha["id"])
                     nome_camp = nome_para_resumo(campanha)
                     etapas["Campanha"].update(id=campanha_id, status=f"Reutilizada ({campanha['status']})")
                     orcamento_campanha = any(int(campanha.get(k) or 0) > 0
                                              for k in ("daily_budget", "lifetime_budget"))
-                    if campanha["status"] == "PAUSED":
-                        avisos.append("A campanha permanece pausada.")
                 else:
                     nome_camp = f"ADV+ | {objetivo_meta}"
                     campanha_id = criar_objeto_meta(account_id, "campaigns", token, etapa_atual, {
-                        "name": nome_camp, "objective": objetivo_meta, "status": status_publicacao,
+                        "name": nome_camp, "objective": objetivo_meta, "status": "ACTIVE",
                         "special_ad_categories": [], "daily_budget": centavos_dia,
                         "bid_strategy": "LOWEST_COST_WITHOUT_CAP",
                     })
-                    etapas["Campanha"].update(id=campanha_id, status=f"Criada ({status_publicacao})")
+                    etapas["Campanha"].update(id=campanha_id, status="Criada (ACTIVE)")
                     orcamento_campanha = True
 
                 etapa_atual = "Conjunto"
@@ -2307,25 +2255,31 @@ def index():
                     grupo_id = str(grupo["id"])
                     nome_grupo = nome_para_resumo(grupo)
                     etapas["Conjunto"].update(id=grupo_id, status=f"Reutilizado ({grupo['status']})")
-                    detalhe = "Mantidos público, orçamento e programação existentes."
+                    detalhe = (f"Anúncio incluído no conjunto existente de {local}. "
+                               f"{resumo_verba(campanha, grupo)} A programação foi mantida.")
                     if grupo.get("end_time"):
                         detalhe += f"\nTérmino configurado na Meta: {grupo['end_time']}"
-                    if grupo["status"] == "PAUSED":
-                        avisos.append("O conjunto permanece pausado.")
                 else:
                     nome_grupo = f"{local} | Grupo {numero}"
-                    fim_utc = datetime.now(timezone.utc).replace(microsecond=0) + prazo
                     dados_grupo = {
                         "name": nome_grupo, "campaign_id": campanha_id, "billing_event": "IMPRESSIONS",
-                        "end_time": fim_utc.strftime("%Y-%m-%dT%H:%M:%S%z"),
-                        "targeting": publico, **conjunto, "status": status_publicacao,
+                        "targeting": publico, **conjunto, "status": "ACTIVE",
                     }
+                    termino = "Sem data de término"
+                    if prazo:
+                        fim_utc = datetime.now(timezone.utc).replace(microsecond=0) + prazo
+                        dados_grupo["end_time"] = fim_utc.strftime("%Y-%m-%dT%H:%M:%S%z")
+                        termino = fim_utc.strftime("%d/%m/%Y às %H:%M UTC")
                     if not orcamento_campanha:
                         dados_grupo.update(daily_budget=centavos_dia, bid_strategy="LOWEST_COST_WITHOUT_CAP")
                     grupo_id = criar_objeto_meta(account_id, "adsets", token, etapa_atual, dados_grupo)
-                    etapas["Conjunto"].update(id=grupo_id, status=f"Criado ({status_publicacao})")
-                    verba = "Compartilhado com a campanha existente" if campanha and orcamento_campanha else orcamento_novo
-                    detalhe = f"Orçamento: {verba}\nTérmino do conjunto: {fim_utc.astimezone():%d/%m/%Y às %H:%M}"
+                    etapas["Conjunto"].update(id=grupo_id, status="Criado (ACTIVE)")
+                    if campanha and orcamento_campanha:
+                        verba = resumo_verba(campanha, None)
+                    else:
+                        origem = "da campanha" if orcamento_campanha else "do conjunto"
+                        verba = f"Orçamento diário {origem}: R$ {centavos_dia // 100},{centavos_dia % 100:02d}/dia."
+                    detalhe = f"{verba}\nTérmino do conjunto: {termino}"
 
                 etapa_atual = "Upload"
                 spec = montar_criativo(
@@ -2348,6 +2302,11 @@ def index():
                     "status": status_publicacao,
                 })
                 etapas[etapa_atual]["status"] = f"Concluída ({status_publicacao})"
+                if any(pai and pai["status"] == "PAUSED" for pai in (grupo, campanha)):
+                    instrucao = ("Abra Meus Anúncios e clique em Ativar." if g.get("cliente")
+                                 else "Confira a ativação na Meta.")
+                    avisos.append("A entrega está bloqueada por uma campanha ou conjunto reutilizado "
+                                  f"que está em pausa. {instrucao}")
 
             formato = "Vídeo" if extensao in FORMATOS_VIDEO else "Imagem"
             mensagem = (
@@ -2364,7 +2323,6 @@ def index():
                 mensagem += "\nNenhuma estrutura foi excluída. Confira a Meta antes de reenviar."
         if avisos:
             mensagem += "\n" + "\n".join(f"Aviso: {aviso}" for aviso in avisos)
-        mensagem += aviso_saldo
 
     return render_template_string(
         HTML_TEMPLATE, mensagem=mensagem, is_erro=is_erro, form=form_data, etapas=etapas,

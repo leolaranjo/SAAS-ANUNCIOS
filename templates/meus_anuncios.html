@@ -114,13 +114,20 @@ function mostrar(linha, ad) {
   celula(m ? moeda.format(m.gasto) : '—','Valor gasto');
   const acao = celula('—');
   if (!['ACTIVE','PAUSED'].includes(ad.status)) return;
-  const botao = document.createElement('button');
-  const ativar = ad.status === 'PAUSED';
-  botao.textContent = ativar ? 'Ativar' : 'Pausar';
-  acao.replaceChildren(botao);
-  botao.onclick = async () => {
+  acao.replaceChildren();
+  if (ad.status === 'PAUSED' || ['CAMPAIGN_PAUSED','ADSET_PAUSED'].includes(ad.entrega)) {
+    adicionarAcao(true);
+  }
+  if (ad.status === 'ACTIVE') adicionarAcao(false);
+  function adicionarAcao(ativar) {
+    const botao = document.createElement('button');
+    botao.textContent = ativar ? 'Ativar' : 'Pausar';
+    acao.append(botao);
+    botao.onclick = () => alterar(botao, ativar);
+  }
+  async function alterar(botao, ativar) {
     if (!confirm(botao.textContent + ' “' + ad.nome + '”?' +
-        (ativar ? ' A veiculação poderá gerar gastos.' : ''))) return;
+        (ativar ? ' A campanha e o conjunto também serão ativados se estiverem pausados. Outros anúncios ativos nessas estruturas poderão voltar a gerar gastos.' : ''))) return;
     bloquear(true);
     aviso.textContent = '';
     botao.textContent = 'Enviando…';
@@ -138,7 +145,7 @@ function mostrar(linha, ad) {
       mostrar(linha, ad);
       info.textContent = ad.nome + ' · ' + nomes[ad.status] + '. Atualize para conferir a entrega.';
     } finally { bloquear(false); }
-  };
+  }
 }
 async function carregar(proxima = false) {
   bloquear(true);

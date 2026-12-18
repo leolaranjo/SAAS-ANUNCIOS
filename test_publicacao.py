@@ -66,7 +66,7 @@ class Publicacao(TestCase):
 
     def enviar(self, sucesso=True, **opcoes):
         campos = dict(objetivo="whatsapp", whatsapp_modo="link_direto", whatsapp_numero="11999999999",
-                      valor_total="300", dias="10", cobranca="pos_pago", loc_cidade="Maceio", loc_estado="AL",
+                      orcamento_diario="30", dias="10", loc_cidade="Maceio", loc_estado="AL",
                       page_id="777", titulo_anuncio="Teste", texto_principal="Teste", status_publicacao="ACTIVE",
                       criativo_arquivo=(BytesIO(b"video"), "arquivo.mp4"))
         campos.update(opcoes)
@@ -115,6 +115,10 @@ class Publicacao(TestCase):
         self.paginas["11/adsets"] = dict(data=[])
         self.enviar(genero="Masculino", age_min="40", status_publicacao="PAUSED")
         self.assertEqual(self.criados["campaigns"]["objective"], "OUTCOME_TRAFFIC")
+        self.assertEqual(self.criados["campaigns"]["status"], "ACTIVE")
+        self.assertEqual(self.criados["campaigns"]["daily_budget"], 3000)
+        self.assertEqual(self.criados["adsets"]["status"], "ACTIVE")
+        self.assertIn("end_time", self.criados["adsets"])
         self.assertEqual(self.criados["adsets"]["targeting"], self.grupo["targeting"])
         self.assertEqual(self.criados["ads"]["status"], "PAUSED")
         self.assertEqual(self.criados["campaigns"]["name"], "ADV+ | OUTCOME_TRAFFIC")
@@ -126,6 +130,58 @@ class Publicacao(TestCase):
         self.enviar(loc_cidade="")
         self.assertEqual(self.criados["adsets"]["targeting"], {"geo_locations":{"regions":[{"key":"55"}]}})
         self.assertEqual(self.criados["adsets"]["daily_budget"], 3000)
+
+    def test_diario_sem_termino(self):
+        self.camp.pop("daily_budget")
+        self.paginas["10/adsets"]["data"] = []
+        pagina = self.enviar(dias="", orcamento_diario="15,99")
+        grupo = self.criados["adsets"]
+        self.assertEqual(grupo["daily_budget"], 1599)
+        self.assertNotIn("end_time", grupo)
+        self.assertEqual(grupo["status"], "ACTIVE")
+        self.assertIn("R$ 15,99/dia", pagina)
+
+    def test_diario_com_prazo(self):
+        from datetime import datetime, timedelta, timezone
+        self.paginas["act_123/campaigns"]["data"] = []
+        self.paginas["11/adsets"] = dict(data=[])
+        antes = datetime.now(timezone.utc)
+        self.enviar(orcamento_diario="42.55", dias="7")
+        self.assertEqual(self.criados["campaigns"]["daily_budget"], 4255)
+        fim = datetime.strptime(self.criados["adsets"]["end_time"], "%Y-%m-%dT%H:%M:%S%z")
+        self.assertLess(abs(fim - antes - timedelta(days=7)), timedelta(seconds=5))
+
+    def test_prazo_e_valor_invalidos(self):
+        for prazo in ("0", "-1", "3.5", "9999999999999"):
+            self.enviar(False, dias=prazo)
+        for valor in ("", "0", "-10", "NaN", "3.141"):
+            self.enviar(False, orcamento_diario=valor)
+        self.assertFalse(self.criados)
+
+    def test_resumo_verba_existente(self):
+        self.grupo["daily_budget"] = "2050"
+        self.camp.pop("daily_budget")
+        pagina = self.enviar(orcamento_diario="90")
+        self.assertIn("conjunto existente de Maceió / Alagoas", pagina)
+        self.assertIn("Orçamento diário do conjunto mantido: R$ 20,50/dia", pagina)
+        self.assertNotIn("adsets", self.criados)
+
+    def test_resumo_compartilhado(self):
+        pagina = self.enviar(orcamento_diario="80")
+        self.assertIn("compartilhado da campanha mantido: R$ 30,00/dia", pagina)
+
+    def test_sem_verba_diaria(self):
+        self.camp.pop("daily_budget")
+        self.assertIn("não informou o valor diário", self.enviar())
+        self.assertIn("Não há valor diário fixo", self.web.resumo_verba(None, {"lifetime_budget": "6000"}))
+
+    def test_formulario_sem_seletor_de_cobranca(self):
+        pagina = self.client.get("/").get_data(as_text=True)
+        self.assertIn("Quanto investir por dia (R$)", pagina)
+        self.assertIn("Por quantos dias? — opcional", pagina)
+        self.assertIn("O pagamento dos anúncios é cobrado direto na sua conta da Meta (saldo ou cartão cadastrado lá).", pagina)
+        self.assertNotRegex(pagina, r'(?i)\bpix\b|cartão de crédito|cobranca|valor_total|payment-preview|name="dias"[^>]*required')
+        self.assertEqual(self.web.API_VERSION, "v24.0")
 
     def test_falha_contagem_nao_cria(self):
         self.paginas["20/ads"] = {"data": [], "paging": {"next": "sem cursor"}}
