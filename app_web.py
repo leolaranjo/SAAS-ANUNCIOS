@@ -5,6 +5,7 @@ import math
 import secrets
 from hmac import compare_digest
 from banco_dados import conectar, criar_tabelas
+from meus_anuncios import consultar_anuncios, mudar_status, FalhaAnuncio
 from functools import wraps
 import os
 import re
@@ -16,7 +17,7 @@ from uuid import uuid4
 from datetime import date, datetime, timedelta, timezone
 from flask import (
     Flask, abort, flash, g, get_flashed_messages, jsonify, make_response, redirect,
-    render_template_string, request, session, url_for,
+    render_template, render_template_string, request, session, url_for,
 )
 import requests
 from dotenv import load_dotenv
@@ -448,6 +449,7 @@ HTML_TEMPLATE = """
         {% if g.cliente %} · {{ 'Válido até ' ~ (g.cliente.expira_em|data_br) if g.cliente.expira_em else 'Vitalício' }}{% endif %}
       </span>
       {% if session.is_admin %}<a style="color:white" href="/admin">Voltar ao painel</a>{% endif %}
+      {% if g.cliente %}<a style="color:white;font-weight:700" href="{{ url_for('meus_anuncios') }}">Meus Anúncios</a>{% endif %}
       <a style="color:white;padding:6px 12px;border:1px solid #ffffff60;border-radius:8px" href="/logout">Sair</a>
     </nav>
     <header class="topbar">
@@ -1631,6 +1633,49 @@ def resultado_cliente(cliente_id):
     if not token or not re.fullmatch(r"act_[0-9]+", conta):
         return jsonify(aviso="Sem conexão")
     return jsonify(consultar_metricas_meta(conta, token, periodo))
+
+
+@app.get("/meus-anuncios")
+@protegido
+def meus_anuncios():
+    if not g.get("cliente"):
+        return redirect(url_for("admin"))
+    session.setdefault("csrf_anuncios", secrets.token_urlsafe(32))
+    return render_template("meus_anuncios.html", estilos=ESTILOS_SAAS)
+
+
+@app.route("/api/meus-anuncios", methods=["GET", "POST"])
+@protegido
+def api_meus_anuncios():
+    cliente = g.get("cliente")
+    if not cliente:
+        return jsonify(erro="Entre com seu acesso de cliente."), 403
+    if request.method == "POST":
+        csrf = session.get("csrf_anuncios")
+        if not csrf or not compare_digest(csrf.encode(), request.headers.get("X-CSRF-Token", "").encode()):
+            return jsonify(erro="Reabra Meus Anúncios para confirmar sua sessão."), 403
+    chave = cliente["id"]
+    conta = (cliente["meta_ad_account_id"] or "").strip() or os.getenv(f"META_AD_ACCOUNT_ID_{chave}", "")
+    conta = normalizar_account_id(conta.lower())
+    token = os.getenv(f"META_ACCESS_TOKEN_{chave}", "").strip() or DEFAULT_TOKEN.strip()
+    if not re.fullmatch(r"act_[0-9]+", conta):
+        return jsonify(erro="Sua conta de anúncios ainda não foi conectada."), 409
+    if not token:
+        return jsonify(erro="A conexão com a Meta precisa ser configurada pelo produtor."), 409
+    try:
+        if request.method == "GET":
+            periodo = request.args.get("periodo", "last_7d")
+            cursor = request.args.get("cursor", "")
+            if periodo not in ("today", "last_7d", "last_30d") or len(cursor) > 4096:
+                return jsonify(erro="Período ou página inválida."), 400
+            return jsonify(consultar_anuncios(conta, token, periodo, cursor))
+        anuncio = request.form.get("id", "")
+        status = request.form.get("status", "")
+        if not re.fullmatch(r"[0-9]{1,30}", anuncio) or status not in ("ACTIVE", "PAUSED"):
+            return jsonify(erro="Anúncio ou status inválido."), 400
+        return jsonify(mudar_status(conta, token, anuncio, status))
+    except FalhaAnuncio as erro:
+        return jsonify(erro=str(erro)), erro.codigo
 
 
 def listar_recursos_meta(recurso, token):

@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Meus Anúncios · Advantage+ Studio</title>
+<style>
+{{ estilos|safe }}
+.anuncios {width:min(1150px,94%);margin:auto;padding:5vh 0}
+.anuncios nav,.filtros {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.anuncios nav {color:white;margin-bottom:20px}
+.anuncios nav a {color:inherit}
+.anuncios section {background:white;border-radius:20px;padding:clamp(14px,3vw,32px);color:#182241}
+.anuncios h1 {font-size:1.65rem;margin:0 0 20px;color:#182241}
+.anuncios :is(select,button) {font:inherit;padding:10px 14px;border-radius:10px;border:1px solid #d8deed;background:white}
+.anuncios button {cursor:pointer;font-weight:650;color:#3735a6;background:#efefff;border:none}
+.anuncios .principal {color:white;background:#4745c7}
+.anuncios button:disabled {opacity:.55;cursor:wait}
+.anuncios [role=status] {color:#526078;margin:16px 0;font-size:.9rem}
+.anuncios [role=alert]:not(:empty) {background:#fff3d9;color:#724009;padding:12px;border-radius:10px;margin:12px 0}
+.anuncios table {border-collapse:collapse;width:100%;font-size:.9rem;font-variant-numeric:tabular-nums}
+.anuncios :is(th,td) {padding:15px 10px;text-align:left;white-space:nowrap;border-bottom:1px solid #e4e8f2}
+.anuncios th {color:#526078}
+.anuncios td:first-child {font-weight:650;min-width:160px;max-width:320px;overflow-wrap:anywhere;white-space:normal}
+.anuncios td:nth-child(3) {color:#3735a6;background:#f5f5ff;font-size:1.05rem;font-weight:800}
+.anuncios small {display:block;color:#526078;margin-top:5px;font-weight:400}
+.anuncios .ativo {color:#08704c}
+#mais {margin-top:18px}
+@media(max-width:680px){
+  .anuncios thead {display:none}
+  .anuncios tr {display:block;border:1px solid #dee3ef;border-radius:12px;overflow:hidden;margin-bottom:16px}
+  .anuncios td {display:block;white-space:normal;padding:12px}
+  .anuncios td:first-child {max-width:none}
+  .anuncios td[data-label]::before {content:attr(data-label);display:inline-block;width:42%;font-size:.85rem;color:#526078}
+  .anuncios td button {width:100%}
+}
+</style>
+</head>
+<body>
+<main class="anuncios">
+  <nav><strong style="margin-right:auto">{{ g.nome }}</strong>
+    <a href="{{ url_for('index') }}">Criar campanha</a><a href="/logout">Sair</a>
+  </nav>
+  <section>
+    <h1>Meus Anúncios</h1>
+    <form class="filtros">
+      <label for="periodo">Período</label>
+      <select id="periodo">
+        <option value="today">Hoje</option>
+        <option value="last_7d" selected>Últimos 7 dias</option>
+        <option value="last_30d">Últimos 30 dias</option>
+      </select>
+      <button class="principal">Atualizar</button>
+    </form>
+    <div role="status"></div><div role="alert"></div>
+    <div style="overflow:auto">
+      <table aria-label="Resultados por anúncio">
+        <thead><tr><th>Anúncio</th><th>Status</th><th>CPC</th><th>Cliques</th><th>Valor gasto</th><th>Ação</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <button id="mais" hidden>Carregar mais</button>
+  </section>
+</main>
+<script>
+const endpoint = {{ url_for('api_meus_anuncios')|tojson }};
+const csrf = {{ session.csrf_anuncios|tojson }};
+const tabela = document.querySelector('tbody');
+const periodo = document.querySelector('#periodo');
+const mais = document.querySelector('#mais');
+const aviso = document.querySelector('[role=alert]');
+const info = document.querySelector('[role=status]');
+let cursor = null;
+const nomes = {ACTIVE:'Ativo', PAUSED:'Pausado', CAMPAIGN_PAUSED:'Campanha pausada',
+  ADSET_PAUSED:'Conjunto pausado', PENDING_REVIEW:'Em análise', DISAPPROVED:'Reprovado',
+  ARCHIVED:'Arquivado', DELETED:'Excluído', WITH_ISSUES:'Com problemas'};
+
+async function requisicao(url, opcoes) {
+  const controle = new AbortController();
+  const limite = setTimeout(() => controle.abort(), 32000);
+  try {
+    const resposta = await fetch(url, {...opcoes, signal:controle.signal});
+    const dados = await resposta.json();
+    if (!resposta.ok) return {erro:dados.erro || 'Não foi possível concluir a solicitação.'};
+    return dados;
+  } catch {
+    return {erro:'Conexão interrompida. Atualize a lista antes de tentar novamente.'};
+  } finally { clearTimeout(limite); }
+}
+function bloquear(valor) {
+  document.querySelectorAll('button,select').forEach(item => item.disabled = valor);
+}
+function mostrar(linha, ad) {
+  linha.replaceChildren();
+  function celula(texto, titulo) {
+    const td = linha.insertCell();
+    td.textContent = texto;
+    if (titulo) td.dataset.label = titulo;
+    return td;
+  }
+  function detalhe(td, texto) {
+    const small = document.createElement('small');
+    small.textContent = texto;
+    td.append(small);
+  }
+  detalhe(celula(ad.nome), 'ID ' + ad.id);
+  const estado = celula(nomes[ad.status] || ad.status || 'Indisponível', 'Status');
+  if (ad.status === 'ACTIVE') estado.className = 'ativo';
+  if (ad.entrega && ad.entrega !== ad.status) detalhe(estado, nomes[ad.entrega] || ad.entrega);
+  const m = ad.metricas;
+  const moeda = m && new Intl.NumberFormat('pt-BR', {style:'currency',currency:m.moeda});
+  celula(m && m.cpc !== null ? moeda.format(m.cpc) : '—','CPC');
+  celula(m ? m.cliques.toLocaleString('pt-BR') : '—','Cliques');
+  celula(m ? moeda.format(m.gasto) : '—','Valor gasto');
+  const acao = celula('—');
+  if (!['ACTIVE','PAUSED'].includes(ad.status)) return;
+  const botao = document.createElement('button');
+  const ativar = ad.status === 'PAUSED';
+  botao.textContent = ativar ? 'Ativar' : 'Pausar';
+  acao.replaceChildren(botao);
+  botao.onclick = async () => {
+    if (!confirm(botao.textContent + ' “' + ad.nome + '”?' +
+        (ativar ? ' A veiculação poderá gerar gastos.' : ''))) return;
+    bloquear(true);
+    aviso.textContent = '';
+    botao.textContent = 'Enviando…';
+    try {
+      const dados = await requisicao(endpoint, {method:'POST',headers:{'X-CSRF-Token':csrf},
+        body:new URLSearchParams({id:ad.id,status:ativar ? 'ACTIVE' : 'PAUSED'})});
+      if (dados.erro) {
+        aviso.textContent = dados.erro;
+        mostrar(linha, ad);
+        detalhe(linha.cells[5], dados.erro);
+        return;
+      }
+      ad.status = dados.status;
+      ad.entrega = null;
+      mostrar(linha, ad);
+      info.textContent = ad.nome + ' · ' + nomes[ad.status] + '. Atualize para conferir a entrega.';
+    } finally { bloquear(false); }
+  };
+}
+async function carregar(proxima = false) {
+  bloquear(true);
+  aviso.textContent = '';
+  info.textContent = 'Consultando a Meta…';
+  const params = new URLSearchParams({periodo:periodo.value});
+  if (proxima) params.set('cursor', cursor);
+  else { tabela.replaceChildren(); cursor = null; mais.hidden = true; }
+  try {
+    const dados = await requisicao(endpoint + '?' + params);
+    if (dados.erro) { aviso.textContent = dados.erro; info.textContent = ''; return; }
+    for (const ad of dados.anuncios) mostrar(tabela.insertRow(), ad);
+    cursor = dados.cursor;
+    mais.hidden = !cursor;
+    info.textContent = tabela.rows.length
+      ? 'Anúncios exibidos: ' + tabela.rows.length + ' · CPC = custo por clique. Traço indica dado indisponível.'
+      : 'Nenhum anúncio encontrado.';
+  } finally { bloquear(false); }
+}
+document.querySelector('.filtros').onsubmit = e => { e.preventDefault(); carregar(); };
+periodo.onchange = () => carregar();
+mais.onclick = () => carregar(true);
+carregar();
+</script>
+</body>
+</html>
