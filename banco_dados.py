@@ -52,6 +52,10 @@ def criar_tabelas(db):
     db.execute(f"""CREATE TABLE IF NOT EXISTS clientes (
         id {pk}, nome TEXT NOT NULL, whatsapp TEXT,
         codigo TEXT UNIQUE NOT NULL, ativo INTEGER NOT NULL DEFAULT 1,
-        expira_em TEXT, criado_em TEXT NOT NULL, ultimo_acesso TEXT
+        expira_em TEXT, criado_em TEXT NOT NULL, ultimo_acesso TEXT, meta_ad_account_id TEXT
     )""")
+    if isinstance(db, CursorPostgres):
+        db.execute("ALTER TABLE clientes ADD COLUMN IF NOT EXISTS meta_ad_account_id TEXT")
+    elif not any(col["name"] == "meta_ad_account_id" for col in db.execute("PRAGMA table_info(clientes)")):
+        db.execute("ALTER TABLE clientes ADD COLUMN meta_ad_account_id TEXT")
     db.execute("CREATE TABLE IF NOT EXISTS config (chave TEXT PRIMARY KEY, valor TEXT NOT NULL)")

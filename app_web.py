@@ -1298,10 +1298,16 @@ atualizar();
 </script>
 {% else %}
 <h2>Gerar Novo Acesso</h2>
+{% macro campo_conta(valor='') %}
+<label class="field">ID da Conta de Anúncios (Meta)
+<input name="meta_ad_account_id" value="{{ valor or '' }}" placeholder="act_123456789 ou 123456789"
+       autocomplete="off" spellcheck="false"></label>
+{% endmacro %}
 <form method="post" class="linha novo">
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label class="field">Nome do Cliente<input name="nome" required></label>
 <label class="field">WhatsApp (opcional)<input name="whatsapp" type="tel"></label>
+{{ campo_conta() }}
 <label class="field">Validade em dias<input type="number" name="dias" min="0" value="30"></label>
 <button class="principal" name="acao" value="gerar">Gerar acesso</button></form>
 <small>Para acesso vitalício, use 0 ou deixe a validade em branco.</small>
@@ -1310,7 +1316,15 @@ atualizar();
 <table><thead><tr>{% for titulo in ['Nome','WhatsApp','Código','Status','Validade','Último acesso','Ações'] %}
 <th>{{ titulo }}</th>{% endfor %}</tr></thead><tbody>
 {% for c in clientes %}{% set status = status_cliente(c) %}
-<tr><td>{{ c.nome }}</td><td>{{ c.whatsapp or '—' }}</td>
+<tr><td>{{ c.nome }}
+<details>
+<summary style="cursor:pointer;color:#3735a6">{{ c.meta_ad_account_id or 'Vincular conta Meta' }} · Editar</summary>
+<form method="post" style="gap:8px;margin-top:10px">
+<input type="hidden" name="csrf" value="{{ session.csrf }}">
+<input type="hidden" name="id" value="{{ c.id }}">
+{{ campo_conta(c.meta_ad_account_id) }}
+<button class="principal" name="acao" value="salvar_conta">Salvar conta</button>
+</form></details></td><td>{{ c.whatsapp or '—' }}</td>
 <td><code>{{ c.codigo }}</code> <button type="button" data-copy="{{ c.codigo }}">Copiar</button></td>
 <td><strong class="{{ status }}">{{ status }}</strong></td>
 <td>{{ c.expira_em|data_br if c.expira_em else 'Vitalício' }}</td>
@@ -1481,6 +1495,19 @@ def logout():
 def alterar_acesso(db):
     acao = request.form.get("acao")
     hoje = date.today()
+    if acao in ("gerar", "salvar_conta"):
+        conta = normalizar_account_id(request.form.get("meta_ad_account_id", "").lower())
+        if conta and not re.fullmatch(r"act_[0-9]+", conta):
+            return "ID da conta inválido. Use apenas números ou act_ seguido de números."
+        if acao == "salvar_conta":
+            cliente_id = request.form.get("id", type=int)
+            if not cliente_id or cliente_id < 1:
+                abort(400)
+            atualizado = db.execute("UPDATE clientes SET meta_ad_account_id=? WHERE id=?",
+                                    (conta or None, cliente_id))
+            if not atualizado.rowcount:
+                return "Cliente não encontrado."
+            return "Conta Meta atualizada." if conta else "ID da conta removido do cadastro."
     if acao == "gerar":
         nome = request.form.get("nome", "").strip()
         whatsapp = request.form.get("whatsapp", "").strip()
@@ -1493,9 +1520,10 @@ def alterar_acesso(db):
         while True:
             letras = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
             codigo = f"ADS-{letras[:4]}-{letras[4:]}"
-            inserido = db.execute("""INSERT INTO clientes (nome,whatsapp,codigo,expira_em,criado_em)
-                VALUES (?,?,?,?,?) ON CONFLICT(codigo) DO NOTHING""",
-                (nome, whatsapp, codigo, fim, datetime.now().isoformat(" ", "seconds")))
+            inserido = db.execute("""INSERT INTO clientes
+                (nome,whatsapp,codigo,expira_em,criado_em,meta_ad_account_id)
+                VALUES (?,?,?,?,?,?) ON CONFLICT(codigo) DO NOTHING""",
+                (nome, whatsapp, codigo, fim, datetime.now().isoformat(" ", "seconds"), conta or None))
             if inserido.rowcount:
                 return f"Acesso gerado para {nome} · {codigo}"
     chave = (request.form.get("id"),)
@@ -1592,14 +1620,16 @@ def resultado_cliente(cliente_id):
     periodo = request.form.get("periodo")
     if periodo not in ("today", "last_7d", "last_30d"):
         abort(400)
+    with banco() as db:
+        cliente = db.execute("SELECT meta_ad_account_id FROM clientes WHERE id=?", (cliente_id,)).fetchone()
+    if not cliente:
+        abort(404)
+    token = os.getenv(f"META_ACCESS_TOKEN_{cliente_id}", "").strip() or DEFAULT_TOKEN.strip()
     # A conta global de criação não identifica o titular das métricas.
-    token = os.getenv(f"META_ACCESS_TOKEN_{cliente_id}", "").strip()
-    conta = normalizar_account_id(os.getenv(f"META_AD_ACCOUNT_ID_{cliente_id}", ""))
+    conta = (cliente["meta_ad_account_id"] or "").strip() or os.getenv(f"META_AD_ACCOUNT_ID_{cliente_id}", "")
+    conta = normalizar_account_id(conta.lower())
     if not token or not re.fullmatch(r"act_[0-9]+", conta):
         return jsonify(aviso="Sem conexão")
-    with banco() as db:
-        if not db.execute("SELECT 1 FROM clientes WHERE id=?", (cliente_id,)).fetchone():
-            abort(404)
     return jsonify(consultar_metricas_meta(conta, token, periodo))
 
 
