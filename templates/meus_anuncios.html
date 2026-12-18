@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Meus Anúncios · Advantage+ Studio</title>
+<title>Meus Anúncios · Filareto Ads</title>
 <style>
 {{ estilos|safe }}
 .anuncios {width:min(1150px,94%);margin:auto;padding:5vh 0}
 .anuncios nav,.filtros {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.anuncios nav {color:white;margin-bottom:20px}
+.anuncios nav {color:white}
 .anuncios nav a {color:inherit}
 .anuncios section {background:white;border-radius:20px;padding:clamp(14px,3vw,32px);color:#182241}
 .anuncios h1 {font-size:1.65rem;margin:0 0 20px;color:#182241}
@@ -41,9 +41,12 @@
 </head>
 <body>
 <main class="anuncios">
+  <header class="topbar">
+  {% include 'marca.html' %}
   <nav><strong style="margin-right:auto">{{ g.nome }}</strong>
     <a href="{{ url_for('index') }}">Criar anúncio</a><a href="/logout">Sair</a>
   </nav>
+  </header>
   <section>
     <h1>Meus Anúncios</h1>
     <form class="filtros">

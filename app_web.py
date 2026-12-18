@@ -77,7 +77,7 @@ HTML_TEMPLATE = """
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101626">
   <meta name="referrer" content="no-referrer">
-  <title>Advantage+ Studio</title>
+  <title>Criar anúncio · Filareto Ads</title>
   <style>
     :root {
       color-scheme: light;
@@ -102,8 +102,9 @@ HTML_TEMPLATE = """
       display: flex;
       align-items: center;
     }
-    .topbar { justify-content: space-between; gap: 16px; margin-bottom: 30px; }
-    .brand { gap: 12px; color: #fff; font-size: 1.1rem; font-weight: 750; }
+    .topbar { justify-content: space-between; gap: 16px; margin-bottom: 26px; flex-wrap:wrap; color:white; }
+    .topbar nav { display:flex; align-items:center; gap:16px; flex-wrap:wrap; font-size:.9rem; }
+    .brand { gap: 11px; font-size: 1.35rem; font-weight: 800; letter-spacing: -.04em; white-space: nowrap; }
     .brand-mark, .section-icon, .notice-icon {
       display: grid;
       place-items: center;
@@ -113,8 +114,8 @@ HTML_TEMPLATE = """
       width: 42px;
       height: 42px;
       border-radius: 13px;
-      background: linear-gradient(145deg, #2d77eb, #6348d6);
-      box-shadow: 0 6px 18px #0b102660;
+      background: linear-gradient(145deg, #4175f2, #5039c3);
+      box-shadow: 0 5px 14px #3437ad38;
     }
     .icon {
       display: inline-block;
@@ -401,7 +402,6 @@ HTML_TEMPLATE = """
 </head>
 <body>
   <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
-    <symbol id="spark" viewBox="0 0 24 24"><path d="M12 2 14.8 9.2 22 12l-7.2 2.8L12 22l-2.8-7.2L2 12l7.2-2.8L12 2Z"/></symbol>
     <symbol id="sliders" viewBox="0 0 24 24"><path d="M4 7h4m4 0h8M4 17h8m4 0h4M8 4v6m8 4v6"/></symbol>
     <symbol id="chart" viewBox="0 0 24 24"><path d="M4 4v16h16M8 15l4-4 3 2 5-6"/></symbol>
     <symbol id="alert" viewBox="0 0 24 24"><path d="M12 3 2 21h20L12 3Zm0 7v4m0 3h.01"/></symbol>
@@ -410,7 +410,9 @@ HTML_TEMPLATE = """
   </svg>
 
   <div class="shell">
-    <nav style="display:flex;align-items:center;flex-wrap:wrap;gap:16px;color:white;margin-bottom:18px;font-size:.9rem">
+    <header class="topbar">
+    {% include 'marca.html' %}
+    <nav>
       <span style="margin-right:auto">{{ g.nome }}
         {% if g.cliente %} · {{ 'Válido até ' ~ (g.cliente.expira_em|data_br) if g.cliente.expira_em else 'Vitalício' }}{% endif %}
       </span>
@@ -418,11 +420,6 @@ HTML_TEMPLATE = """
       {% if g.cliente %}<a style="color:white;font-weight:700" href="{{ url_for('meus_anuncios') }}">Meus Anúncios</a>{% endif %}
       <a style="color:white;padding:6px 12px;border:1px solid #ffffff60;border-radius:8px" href="/logout">Sair</a>
     </nav>
-    <header class="topbar">
-      <div class="brand">
-        <span class="brand-mark"><svg class="icon" aria-hidden="true"><use href="#spark"/></svg></span>
-        <span>Advantage+ Studio</span>
-      </div>
     </header>
 
     <main class="workspace">
@@ -1008,14 +1005,19 @@ HTML_TEMPLATE = """
 ACESSOS_HTML = """
 <!doctype html><html lang="pt-BR"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Advantage+ Studio · Acessos</title>
+<title>{{ 'Resultados dos Clientes' if resultados else 'Painel do Produtor' if modo == 'admin' else 'Acesso do Produtor' if modo == 'produtor' else 'Entrar' }} · Filareto Ads</title>
 <style>{{ estilos|safe }}
 .acesso {width:min(1280px,94%);margin:auto;padding:5vh 0}
-.acesso.login {max-width:430px;padding-top:14vh}
+.acesso.login {max-width:440px;min-height:100vh;min-height:100svh;display:grid;align-items:center}
 .bloco {background:white;padding:24px;border-radius:18px;margin-bottom:18px}
 .acesso h1,.acesso h2 {margin:8px 0 20px;color:#151b31;font-size:1.45rem}
 .acesso h2 {font-size:1.1rem}
-.marca {color:#4745c7;font-weight:800;letter-spacing:.06em}
+.acesso .brand {margin-bottom:20px}
+.login .bloco {margin:0;padding:clamp(22px,6vw,38px);box-shadow:0 22px 64px #050b2540}
+.login .brand {font-size:1.75rem;justify-content:center;margin-bottom:26px}
+.login h1 {font-size:1.14rem;text-align:center;color:#424c68;font-weight:600}
+.login .field {font-weight:600;font-size:.9rem}
+.login .principal {min-height:48px}
 .acesso a,.acesso button {font:inherit;font-weight:600;cursor:pointer;text-decoration:none;
 border:0;border-radius:10px;padding:10px 14px;background:#eeefff;color:#3735a6}
 .acesso .principal {background:#4745c7;color:white}
@@ -1045,7 +1047,7 @@ border:0;border-radius:10px;padding:10px 14px;background:#eeefff;color:#3735a6}
 </style></head><body>
 <main class="acesso {{ 'login' if modo != 'admin' }}">
 <div class="bloco">
-<div class="marca">Advantage+ Studio</div>
+{% include 'marca.html' %}
 {% if modo == 'admin' %}
 <div class="linha"><h1 style="margin-right:auto">Painel do Produtor</h1>
 <a class="principal" href="/">Abrir Ferramenta de Anúncios</a><a href="/logout">Sair</a></div>
@@ -1195,14 +1197,14 @@ document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
 </script>
 {% endif %}
 {% else %}
-<h1>{{ 'Acesso do Produtor' if modo == 'produtor' else 'Entrar na ferramenta' }}</h1>
+<h1>{{ 'Acesso do Produtor' if modo == 'produtor' else 'Acesso do cliente' }}</h1>
 {% for msg in get_flashed_messages() %}<p class="aviso" role="alert">{{ msg }}</p>{% endfor %}
 <form method="post">
 {% if modo == 'produtor' %}
 <label class="field">Usuário<input name="usuario" autocomplete="username" required autofocus></label>
 <label class="field">Senha<input name="senha" type="password" autocomplete="current-password" required></label>
 {% else %}
-<label class="field">Código de Acesso<input name="codigo" placeholder="ADS-XXXX-XX" spellcheck="false" required autofocus></label>
+<label class="field">Código de Acesso<input name="codigo" placeholder="Digite seu código" spellcheck="false" required autofocus></label>
 {% endif %}
 <button class="principal">Entrar</button></form>
 <footer>{% if modo == 'cliente' %}<a href="/admin/login">Acesso do Produtor</a>
@@ -2014,6 +2016,7 @@ def nome_para_resumo(item):
     """Limpa rótulos antigos só na apresentação, sem renomear objetos da Meta."""
     nome = re.sub(r"\b(?:(?:estratégia de )?público aberto|aberto|foco no v[ií]deo)\b",
                   "", item.get("name") or "", flags=re.IGNORECASE)
+    nome = re.sub(r"^(?:ADV\+|Advantage\s*\+?\s*Studio)(?=\s*\||$)", "Filareto Ads", nome, flags=re.I)
     partes = (parte.strip(" ·-") for parte in nome.split("|"))
     return " | ".join(filter(None, partes)) or str(item["id"])
 
@@ -2265,9 +2268,9 @@ def index():
                     orcamento_campanha = any(int(campanha.get(k) or 0) > 0
                                              for k in ("daily_budget", "lifetime_budget"))
                 else:
-                    nome_camp = f"ADV+ | {objetivo_meta}"
+                    nome_camp = f"Filareto Ads | {objetivo_meta}"
                     campanha_id = criar_objeto_meta(account_id, "campaigns", token, etapa_atual, {
-                        "name": nome_camp, "objective": objetivo_meta, "status": "ACTIVE",
+                        "name": f"ADV+ | {objetivo_meta}", "objective": objetivo_meta, "status": "ACTIVE",
                         "special_ad_categories": [], "daily_budget": centavos_dia,
                         "bid_strategy": "LOWEST_COST_WITHOUT_CAP",
                     })
