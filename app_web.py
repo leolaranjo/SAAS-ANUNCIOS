@@ -180,7 +180,12 @@ HTML_TEMPLATE = """
     }
     :focus-visible { outline: 3px solid #6964e1; outline-offset: 3px; }
     .page-panel { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
-    .page-panel [hidden], .media-preview[hidden], .media-preview [hidden] { display: none; }
+    .exemplo, .advanced summary { color:#413bb6; font:650 .85rem system-ui; cursor:pointer; }
+    .exemplo { justify-self:start; background:#efefff; border:0; border-radius:8px; padding:7px 11px; }
+    .advanced select { width:100%; margin-top:6px; padding:10px; border:1px solid var(--line); border-radius:10px; }
+    .advanced[open] summary { margin-bottom:12px; }
+    #andamento { background:#eeeefe; border-radius:12px; padding:14px; color:#312b83; line-height:1.5; }
+    .page-panel[hidden], .page-panel [hidden], .media-preview[hidden], .media-preview [hidden] { display: none; }
     .field > textarea { resize: vertical; }
     .field > input::file-selector-button {
       margin-right: 8px;
@@ -423,7 +428,7 @@ HTML_TEMPLATE = """
     <main class="workspace">
       <div class="intro">
         <h1>Criar anúncio</h1>
-        <p>Reutilizamos a campanha pelo objetivo e o conjunto pela cidade ou região, com até 5 anúncios ativos por grupo.</p>
+        <p>Escolha seu objetivo, diga onde quer aparecer e envie seu vídeo ou imagem. Nós cuidamos da parte técnica.</p>
       </div>
 
       {% if mensagem %}
@@ -432,7 +437,7 @@ HTML_TEMPLATE = """
             <svg class="icon" aria-hidden="true"><use href="{{ '#alert' if is_erro else '#check' }}"/></svg>
           </span>
           <div>
-            <h2>{{ ('Criação do anúncio incompleta' if is_erro and etapas else ('Não foi possível criar a campanha' if is_erro else 'Anúncio criado com sucesso')) }}</h2>
+            <h2>{{ 'Criação do anúncio incompleta' if etapas else 'Não foi possível criar o anúncio' }}</h2>
             <p>{{ mensagem }}</p>
             {% if etapas %}
               <ol class="stage-list" aria-label="Etapas de criação na Meta">
@@ -449,14 +454,14 @@ HTML_TEMPLATE = """
         <section aria-labelledby="details-title">
           <div class="section-title">
             <span class="section-icon"><svg class="icon" aria-hidden="true"><use href="#sliders"/></svg></span>
-            <h2 id="details-title">Detalhes da campanha</h2>
+            <h2 id="details-title">Monte seu anúncio</h2>
           </div>
 
           <form method="post" enctype="multipart/form-data" id="campaign-form">
             <input type="hidden" name="codigo" value="{{ g.codigo }}">
             {% set objetivo_ativo = form.objetivo if form.objetivo in form.objetivos else 'whatsapp' %}
             <fieldset class="audience">
-              <legend>Qual é o objetivo da campanha?</legend>
+              <legend>O que você quer conseguir?</legend>
               <div class="objective-options">
                 {% for chave, (rotulo, descricao, curto) in form.objetivos.items() %}
                   <label class="audience-option objective-option">
@@ -480,12 +485,17 @@ HTML_TEMPLATE = """
                 </div>
                 <div class="field">
                   <label for="loc_estado">Estado ou UF</label>
-                  <input id="loc_estado" name="loc_estado" value="{{ form.loc_estado }}" placeholder="Ex.: AL" maxlength="60">
+                  <select id="loc_estado" name="loc_estado">
+                    <option value="">Selecione o estado</option>
+                    {% for uf, nome in form.estados.items() %}
+                      <option value="{{ uf }}"{% if form.loc_estado == uf %} selected{% endif %}>{{ nome }} ({{ uf }})</option>
+                    {% endfor %}
+                  </select>
                 </div>
               </div>
               <small>Informe uma cidade ou um estado. Se preencher ambos, o estado ajuda a identificar a cidade.</small>
             </fieldset>
-            <small>Se a campanha já tiver orçamento, ele será compartilhado. Se o conjunto for reutilizado, o orçamento e o prazo existentes serão mantidos.</small>
+            <small>Se aproveitarmos um grupo de anúncios existente, ele manterá o prazo e o orçamento atuais. O valor diário pode ser compartilhado entre anúncios.</small>
 
             <div class="pair">
               <div class="field">
@@ -503,9 +513,9 @@ HTML_TEMPLATE = """
               </div>
             </div>
 
-            <section class="page-panel" aria-labelledby="creative-title">
-              <h2 id="creative-title">Página do criativo</h2>
-              <div class="field" id="page-manual">
+            <section class="page-panel" id="page-panel" aria-labelledby="creative-title" hidden>
+              <h2 id="creative-title">Qual Página vai aparecer no anúncio?</h2>
+              <div class="field" id="page-manual" hidden>
                 <label for="page_id">ID da Página do Facebook</label>
                 <input type="text" id="page_id" name="page_id" inputmode="numeric" value="{{ form.page_id }}" data-default="{{ form.default_page_id }}" aria-describedby="page-note">
               </div>
@@ -513,12 +523,8 @@ HTML_TEMPLATE = """
                 <label for="page-select">Página do Facebook</label>
                 <select id="page-select"></select>
               </div>
-              <div class="page-detected" id="page-detected" hidden>
-                <svg class="icon" aria-hidden="true"><use href="#check"/></svg>
-                <span>Página detectada automaticamente: <strong id="page-name"></strong></span>
-                <a href="#page_id" id="page-edit">Alterar</a>
-              </div>
               <p class="page-note" id="page-note" role="status">Consultando as Páginas disponíveis…</p>
+              <button type="button" class="exemplo" id="page-retry" hidden>Tentar novamente</button>
             </section>
 
             <section class="page-panel" aria-labelledby="media-title">
@@ -540,6 +546,7 @@ HTML_TEMPLATE = """
               </figure>
               <div class="field">
                 <label for="titulo_anuncio">Título do anúncio</label>
+                <button type="button" class="exemplo" id="exemplo">Usar texto de exemplo</button>
                 <input id="titulo_anuncio" name="titulo_anuncio" value="{{ form.titulo_anuncio }}">
               </div>
               <div class="field">
@@ -547,13 +554,14 @@ HTML_TEMPLATE = """
                 <textarea id="texto_principal" name="texto_principal" rows="3">{{ form.texto_principal }}</textarea>
               </div>
               <div class="objective-fields" data-objective="whatsapp"{% if objetivo_ativo != 'whatsapp' %} hidden{% endif %}>
-                <div class="field">
-                  <label for="whatsapp_modo">Modo do WhatsApp</label>
+                <details class="advanced">
+                  <summary>Configurações avançadas</summary>
+                  <label for="whatsapp_modo">Como abrir o WhatsApp</label>
                   <select id="whatsapp_modo" name="whatsapp_modo">
-                    <option value="api_oficial">WhatsApp Business vinculado à Página (Engajamento / Conversas)</option>
-                    <option value="link_direto"{% if form.whatsapp_modo == 'link_direto' %} selected{% endif %}>Link direto wa.me (não exige vínculo na Página)</option>
+                    <option value="api_oficial">WhatsApp Business conectado à Página</option>
+                    <option value="link_direto"{% if form.whatsapp_modo == 'link_direto' %} selected{% endif %}>Link direto para o número informado</option>
                   </select>
-                </div>
+                </details>
                 <div class="field">
                   <label for="whatsapp_numero">Número do WhatsApp — opcional, usa o vinculado à Página</label>
                   <input id="whatsapp_numero" name="whatsapp_numero" type="tel" value="{{ form.whatsapp_numero }}" placeholder="+55 11 99999-9999">
@@ -567,9 +575,10 @@ HTML_TEMPLATE = """
               </div>
               <div class="objective-fields" data-objective="venda_digital"{% if objetivo_ativo != 'venda_digital' %} hidden{% endif %}>
                 <div class="field">
-                  <label for="link_destino">Link da Página de Vendas / Checkout</label>
+                  <label for="link_destino">Link da página de vendas ou de pagamento</label>
                   <input id="link_destino" name="link_destino" type="url" value="{{ form.link_destino }}" placeholder="https://seusite.com/oferta"{% if objetivo_ativo == 'venda_digital' %} required{% else %} disabled{% endif %}>
                 </div>
+                <p class="page-note">O Pixel da Meta ajuda a acompanhar compras e cadastros no seu site. Se ainda não tiver um, você pode anunciar para receber visitas.</p>
                 <div class="field" id="pixel-manual">
                   <label for="pixel_id">Pixel da Meta</label>
                   <input id="pixel_id" name="pixel_id" inputmode="numeric" value="{{ form.pixel_id }}" aria-describedby="pixel-note"{% if objetivo_ativo != 'venda_digital' %} disabled{% endif %}>
@@ -586,10 +595,10 @@ HTML_TEMPLATE = """
                 <p class="page-note" id="pixel-note" role="status"></p>
                 <label class="override">
                   <input type="checkbox" name="sem_pixel" value="1"{% if form.sem_pixel %} checked{% endif %}>
-                  <span>Anunciar sem Pixel (otimizar para cliques no link)</span>
+                  <span>Anunciar sem Pixel para receber visitas no site</span>
                 </label>
                 <div class="field">
-                  <label for="evento_conversao">Evento de conversão</label>
+                  <label for="evento_conversao">Qual ação você quer que as pessoas façam no site?</label>
                   <select id="evento_conversao" name="evento_conversao">
                     {% for id, rotulo in form.eventos.items() %}
                       <option value="{{ id }}"{% if form.evento_conversao == id %} selected{% endif %}>{{ rotulo }}</option>
@@ -597,7 +606,7 @@ HTML_TEMPLATE = """
                   </select>
                 </div>
                 <div class="field">
-                  <label for="cta">Chamada para ação</label>
+                  <label for="cta">Texto do botão do anúncio</label>
                   <select id="cta" name="cta">
                     {% for id, rotulo in form.opcoes_cta.items() %}
                       <option value="{{ id }}"{% if form.cta == id %} selected{% endif %}>{{ rotulo }}</option>
@@ -616,6 +625,7 @@ HTML_TEMPLATE = """
               <small id="aviso-publicacao">Sem prazo, um novo conjunto poderá continuar gerando gastos até a pausa. Ative apenas quando estiver pronto.</small>
             </div>
 
+            <p id="andamento" role="status" class="page-note" hidden></p>
             <button class="submit" type="submit">
               <span class="spinner" aria-hidden="true"></span>
               <span id="submit-label">Criar anúncio</span>
@@ -627,7 +637,7 @@ HTML_TEMPLATE = """
         <aside class="summary" aria-labelledby="summary-title">
           <div class="summary-title">
             <svg class="icon" aria-hidden="true"><use href="#chart"/></svg>
-            <h2 id="summary-title">Resumo da campanha</h2>
+            <h2 id="summary-title">Resumo do seu anúncio</h2>
           </div>
           <dl aria-live="polite">
             <div><dt>Objetivo</dt><dd id="objective-preview">—</dd></div>
@@ -638,7 +648,7 @@ HTML_TEMPLATE = """
               <dd class="daily" id="daily-preview">—</dd>
             </div>
             <div>
-              <dt>Prazo para novo conjunto</dt>
+              <dt>Prazo para um novo grupo</dt>
               <dd id="date-preview">—</dd>
             </div>
           </dl>
@@ -834,97 +844,76 @@ HTML_TEMPLATE = """
     const pageManual = document.querySelector('#page-manual');
     const pageOptions = document.querySelector('#page-options');
     const pageSelect = document.querySelector('#page-select');
-    const pageDetected = document.querySelector('#page-detected');
-    const pageName = document.querySelector('#page-name');
+    const pagePanel = document.querySelector('#page-panel');
     const pageNote = document.querySelector('#page-note');
-    let pageTimer;
-    let pageRequest;
-    let lastCode = license.value.trim();
-    let lookedUpCode = '';
-
-    function showPageMode(mode, note = '') {
-      pageManual.hidden = mode !== 'manual';
-      pageOptions.hidden = mode !== 'select';
-      pageDetected.hidden = mode !== 'detected';
-      pageNote.textContent = note;
-    }
-
-    async function findPages(code) {
+    const pageRetry = document.querySelector('#page-retry');
+    async function findPages() {
+      pageRetry.hidden = true;
+      pageNote.textContent = 'Consultando as Páginas disponíveis…';
       const controller = new AbortController();
-      pageRequest = controller;
-      showPageMode('manual', 'Buscando Páginas do Facebook…');
+      const timer = setTimeout(() => controller.abort(), 18000);
       try {
         const response = await fetch({{ url_for('api_paginas')|tojson }}, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ codigo: code }),
-          signal: controller.signal
+          method:'POST', signal:controller.signal
         });
-        if (response.status === 401) {
-          window.location.replace('/login');
-          return;
-        }
+        if (response.status === 401) return window.location.replace('/login');
         const result = await response.json();
-        if (pageRequest !== controller || code !== license.value.trim()) return;
-        if (!response.ok || !result.ok) throw new Error('Falha na busca de Páginas');
-        const pages = result.pages;
-        const defaultId = result.default_page_id || '';
-        if (pages.length === 1) {
-          pageId.value = pages[0].id;
-          pageName.textContent = pages[0].name;
-          showPageMode('detected');
-        } else if (pages.length > 1) {
-          pageSelect.replaceChildren(...pages.map(page => new Option(page.name, page.id)));
-          pageSelect.value = pages.find(page => page.id === defaultId)?.id || pages[0].id;
-          pageId.value = pageSelect.value;
-          showPageMode('select');
-        } else {
-          pageId.value ||= defaultId;
-          showPageMode('manual', 'Não foi possível detectar uma Página automaticamente. Informe o ID.');
+        if (response.ok && result.ok) {
+          if (result.default_page_id || result.pages.length === 1) {
+            pageId.value = result.default_page_id || result.pages[0].id;
+            pagePanel.hidden = true;
+            return;
+          }
+          if (result.pages.length > 1) {
+            pageSelect.replaceChildren(new Option('Escolha uma Página', ''),
+              ...result.pages.map(page => new Option(page.name, page.id)));
+            pageSelect.value = pageId.value || '';
+            pageId.value = pageSelect.value;
+            pageSelect.required = true;
+            pageManual.hidden = true;
+            pageOptions.hidden = false;
+            pagePanel.hidden = false;
+            pageNote.textContent = 'Escolha a Página da sua empresa.';
+            return;
+          }
         }
-        lookedUpCode = code;
-      } catch (error) {
-        if (pageRequest !== controller || controller.signal.aborted) return;
-        pageId.value ||= pageId.dataset.default;
-        showPageMode('manual', 'Não foi possível detectar uma Página automaticamente. Informe o ID.');
-      } finally {
-        if (pageRequest === controller) pageRequest = null;
-      }
+      } catch {
+        // Em caso de falha, mantenha os dados preenchidos e ofereça nova consulta.
+      } finally { clearTimeout(timer); }
+      pagePanel.hidden = false;
+      pageRetry.hidden = false;
+      {% if g.cliente %}
+      pageNote.textContent = 'Não encontramos uma Página para sua conta. Tente novamente ou peça ao suporte para configurar a Página da sua empresa.';
+      {% else %}
+      pageManual.hidden = false;
+      pageId.required = true;
+      pageNote.textContent = 'Não encontramos a Página automaticamente. Informe o ID ou tente novamente.';
+      {% endif %}
     }
-
-    function schedulePageLookup() {
-      clearTimeout(pageTimer);
-      const code = license.value.trim();
-      if (code !== lastCode) {
-        pixelRequest?.abort();
-        pixelRequest = null;
-        pixelMode = 'manual';
-        pixelId.value = '';
-        pixelNote.textContent = '';
-        updateObjective();
-        pageRequest?.abort();
-        pageRequest = null;
-        lookedUpCode = '';
-        lastCode = code;
-        pageId.value = '';
-        showPageMode('manual', 'Consultando as Páginas disponíveis…');
-      }
-      if (!code || code === lookedUpCode || pageRequest) return;
-      pageTimer = setTimeout(() => {
-        findPages(code);
-        findPixels(code);
-      }, 350);
-    }
-
-    license.addEventListener('input', schedulePageLookup);
-    license.addEventListener('blur', schedulePageLookup);
+    pageRetry.onclick = findPages;
     pageSelect.addEventListener('change', () => { pageId.value = pageSelect.value; });
-    document.querySelector('#page-edit').addEventListener('click', (event) => {
-      event.preventDefault();
-      showPageMode('manual');
-      pageId.focus();
-    });
-    schedulePageLookup();
+    if (!pageId.dataset.default) findPages();
+    findPixels(license.value.trim());
+
+    const exemplos = {
+      whatsapp: ['Fale com a gente pelo WhatsApp', 'Quer saber mais sobre nossos serviços? Envie uma mensagem e vamos ajudar você a escolher a melhor opção.'],
+      visita_perfil: ['Conheça nosso trabalho', 'Visite nosso perfil para ver novidades, dicas e exemplos do que fazemos.'],
+      venda_digital: ['Descubra o que você vai aprender', 'Conheça o conteúdo, veja como funciona e escolha se este produto é para você.']
+    };
+    document.querySelector('#exemplo').onclick = () => {
+      const titulo = form.elements.titulo_anuncio;
+      const texto = form.elements.texto_principal;
+      const [t, p] = exemplos[form.elements.objetivo.value];
+      if (titulo.value.trim() && texto.value.trim()) {
+        if (!confirm('Substituir o título e o texto que você escreveu pelo exemplo?')) return;
+        titulo.value = t;
+        texto.value = p;
+      } else {
+        if (!titulo.value.trim()) titulo.value = t;
+        if (!texto.value.trim()) texto.value = p;
+      }
+      titulo.focus();
+    };
     const locationPreview = document.querySelector('#location-preview');
     const submit = form.querySelector('[type="submit"]');
     const submitLabel = document.querySelector('#submit-label');
@@ -987,17 +976,23 @@ HTML_TEMPLATE = """
       }
       if (publicationStatus.value === 'ACTIVE' && !window.confirm(
         'Publicar o anúncio ativo? Orçamento informado: ' + dailyPreview.textContent +
-        '. Prazo para novo conjunto: ' + datePreview.textContent +
+        '. Prazo para um novo grupo: ' + datePreview.textContent +
         '. Estruturas reutilizadas mantêm o orçamento e a programação existentes. A veiculação poderá gerar gastos.'
       )) {
         event.preventDefault();
         return;
       }
+      const andamento = document.querySelector('#andamento');
+      andamento.hidden = false;
+      andamento.textContent = videoExtension.test(creativeFile.files[0]?.name || '')
+        ? 'Enviando seu vídeo para a Meta... Isso pode levar alguns segundos, não feche esta página.'
+        : 'Enviando seu anúncio para a Meta. Não feche esta página.';
       submit.disabled = true;
       submitLabel.textContent = 'Criando anúncio na Meta...';
       form.setAttribute('aria-busy', 'true');
     });
     window.addEventListener('pageshow', () => {
+      document.querySelector('#andamento').hidden = true;
       submit.disabled = false;
       updateSubmitLabel();
       form.removeAttribute('aria-busy');
@@ -1145,15 +1140,20 @@ atualizar();
 </script>
 {% else %}
 <h2>Gerar Novo Acesso</h2>
-{% macro campo_conta(valor='') %}
+{% macro campo_conta(c=none) %}
 <label class="field">ID da Conta de Anúncios (Meta)
-<input name="meta_ad_account_id" value="{{ valor or '' }}" placeholder="act_123456789 ou 123456789"
+<input name="meta_ad_account_id" value="{{ c.meta_ad_account_id or '' }}" placeholder="act_123456789 ou 123456789"
        autocomplete="off" spellcheck="false"></label>
+<label class="field">Página do Facebook (ID)
+<input name="meta_page_id" value="{{ c.meta_page_id or '' }}" inputmode="numeric" pattern="[0-9]+" placeholder="Ex.: 123456789"></label>
+<label class="field">Instagram (@)
+<input name="instagram_perfil" value="{{ c.instagram_perfil or '' }}" placeholder="@seuperfil" autocapitalize="none"></label>
+<label class="field">WhatsApp
+<input name="whatsapp" type="tel" value="{{ c.whatsapp or '' }}" placeholder="+55 11 99999-9999"></label>
 {% endmacro %}
 <form method="post" class="linha novo">
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
 <label class="field">Nome do Cliente<input name="nome" required></label>
-<label class="field">WhatsApp (opcional)<input name="whatsapp" type="tel"></label>
 {{ campo_conta() }}
 <label class="field">Validade em dias<input type="number" name="dias" min="0" value="30"></label>
 <button class="principal" name="acao" value="gerar">Gerar acesso</button></form>
@@ -1169,8 +1169,8 @@ atualizar();
 <form method="post" style="gap:8px;margin-top:10px">
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
 <input type="hidden" name="id" value="{{ c.id }}">
-{{ campo_conta(c.meta_ad_account_id) }}
-<button class="principal" name="acao" value="salvar_conta">Salvar conta</button>
+{{ campo_conta(c) }}
+<button class="principal" name="acao" value="salvar_conta">Salvar dados</button>
 </form></details></td><td>{{ c.whatsapp or '—' }}</td>
 <td><code>{{ c.codigo }}</code> <button type="button" data-copy="{{ c.codigo }}">Copiar</button></td>
 <td><strong class="{{ status }}">{{ status }}</strong></td>
@@ -1343,6 +1343,18 @@ def alterar_acesso(db):
     acao = request.form.get("acao")
     hoje = date.today()
     if acao in ("gerar", "salvar_conta"):
+        pagina = request.form.get("meta_page_id", "").strip()
+        perfil = request.form.get("instagram_perfil", "").strip()
+        whatsapp = request.form.get("whatsapp", "").strip()
+        if pagina and not re.fullmatch("[0-9]+", pagina):
+            return "Informe somente os números do ID da Página do Facebook."
+        if perfil:
+            usuario = perfil.removeprefix("@")
+            if not re.fullmatch("[A-Za-z0-9_.]{1,30}", usuario) or usuario in (".", ".."):
+                return "Informe o nome do perfil do Instagram, por exemplo @seuperfil."
+            perfil = "@" + usuario
+        if whatsapp and not re.fullmatch("[1-9][0-9]{7,14}", re.sub(r"[\s()+.-]", "", whatsapp)):
+            return "Confira o número do WhatsApp e inclua o DDD."
         conta = normalizar_account_id(request.form.get("meta_ad_account_id", "").lower())
         if conta and not re.fullmatch(r"act_[0-9]+", conta):
             return "ID da conta inválido. Use apenas números ou act_ seguido de números."
@@ -1350,14 +1362,14 @@ def alterar_acesso(db):
             cliente_id = request.form.get("id", type=int)
             if not cliente_id or cliente_id < 1:
                 abort(400)
-            atualizado = db.execute("UPDATE clientes SET meta_ad_account_id=? WHERE id=?",
-                                    (conta or None, cliente_id))
+            atualizado = db.execute("""UPDATE clientes SET meta_ad_account_id=?, meta_page_id=?,
+                instagram_perfil=?, whatsapp=? WHERE id=?""",
+                (conta or None, pagina or None, perfil or None, whatsapp or None, cliente_id))
             if not atualizado.rowcount:
                 return "Cliente não encontrado."
-            return "Conta Meta atualizada." if conta else "ID da conta removido do cadastro."
+            return "Dados do cliente atualizados."
     if acao == "gerar":
         nome = request.form.get("nome", "").strip()
-        whatsapp = request.form.get("whatsapp", "").strip()
         dias = request.form.get("dias", "30").strip() or "0"
         if not nome:
             return "Informe o nome do cliente."
@@ -1368,9 +1380,10 @@ def alterar_acesso(db):
             letras = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(6))
             codigo = f"ADS-{letras[:4]}-{letras[4:]}"
             inserido = db.execute("""INSERT INTO clientes
-                (nome,whatsapp,codigo,expira_em,criado_em,meta_ad_account_id)
-                VALUES (?,?,?,?,?,?) ON CONFLICT(codigo) DO NOTHING""",
-                (nome, whatsapp, codigo, fim, datetime.now().isoformat(" ", "seconds"), conta or None))
+                (nome,whatsapp,codigo,expira_em,criado_em,meta_ad_account_id,meta_page_id,instagram_perfil)
+                VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(codigo) DO NOTHING""",
+                (nome, whatsapp or None, codigo, fim, datetime.now().isoformat(" ", "seconds"),
+                 conta or None, pagina or None, perfil or None))
             if inserido.rowcount:
                 return f"Acesso gerado para {nome} · {codigo}"
     chave = (request.form.get("id"),)
@@ -1562,7 +1575,7 @@ def consultar_paginas(account_id, token):
     if not conta.startswith("act_"):
         conta = f"act_{conta}"
     vinculadas = listar_recursos_meta(f"{conta}/promote_pages", token)
-    if vinculadas:
+    if vinculadas or g.get("cliente"):
         return vinculadas
     alternativas = listar_recursos_meta("me/accounts", token)
     return alternativas if alternativas is not None else vinculadas
@@ -1581,7 +1594,10 @@ def conta_publicacao():
 @app.post("/api/paginas")
 @protegido
 def api_paginas():
-    resultado = {"ok": False, "pages": [], "default_page_id": DEFAULT_PAGE_ID}
+    pagina = pagina_configurada()
+    if pagina and g.get("cliente"):
+        return jsonify(ok=True, pages=[], default_page_id=pagina)
+    resultado = {"ok": False, "pages": [], "default_page_id": pagina}
     account_id, token = conta_publicacao()
     if not account_id or not token:
         return jsonify(resultado), 422
@@ -2102,19 +2118,28 @@ def reservar_publicacao(conta, objetivo):
             _trava_local.release()
 
 
+def pagina_configurada():
+    if session.get("is_admin") is True:
+        return DEFAULT_PAGE_ID
+    return (dict(g.get("cliente") or {}).get("meta_page_id") or "").strip()
+
+
 def ler_formulario(campos):
+    cliente = dict(g.get("cliente") or {})
+    pagina = pagina_configurada()
     form_data = {
         "status_publicacao": "ACTIVE" if campos.getlist("status_publicacao") == ["ACTIVE"] else "PAUSED",
-        "page_id": campos.get("page_id", DEFAULT_PAGE_ID).strip(),
-        "default_page_id": DEFAULT_PAGE_ID,
+        "page_id": pagina or campos.get("page_id", "").strip(),
+        "default_page_id": pagina,
+        "estados": ESTADOS_BR,
         "titulo_anuncio": campos.get("titulo_anuncio", "").strip(),
         "texto_principal": campos.get("texto_principal", "").strip(),
         "link_destino": campos.get("link_destino", "").strip(),
         "objetivo": campos.get("objetivo", "").strip(),
         "objetivos": OBJETIVOS,
         "whatsapp_modo": campos.get("whatsapp_modo", "api_oficial").strip(),
-        "whatsapp_numero": campos.get("whatsapp_numero", "").strip(),
-        "instagram_usuario": campos.get("instagram_usuario", "").strip(),
+        "whatsapp_numero": campos.get("whatsapp_numero", cliente.get("whatsapp") or "").strip(),
+        "instagram_usuario": campos.get("instagram_usuario", cliente.get("instagram_perfil") or "").strip(),
         "pixel_id": campos.get("pixel_id", "").strip(),
         "sem_pixel": campos.get("sem_pixel") == "1",
         "evento_conversao": campos.get("evento_conversao", "PURCHASE").strip(),
@@ -2200,15 +2225,15 @@ def index():
                 HTML_TEMPLATE, mensagem=str(erro), is_erro=True, form=form_data, etapas=etapas,
             )
 
-        page_id = form_data["page_id"] or DEFAULT_PAGE_ID
-        if not page_id:
+        page_id = form_data["page_id"]
+        if not page_id or (g.get("cliente") and not form_data["default_page_id"]):
             paginas = consultar_paginas(account_id, token)
-            if paginas and len(paginas) == 1:
+            if paginas and len(paginas) == 1 and not page_id:
                 page_id = paginas[0]["id"]
-            else:
+            elif not page_id or not any(p["id"] == page_id for p in paginas or []):
                 return render_template_string(
                     HTML_TEMPLATE,
-                    mensagem="Selecione uma Página do Facebook ou informe o ID da Página para continuar.",
+                    mensagem="Não conseguimos confirmar a Página da sua conta. Escolha uma das opções ou peça ao suporte para configurar sua Página.",
                     is_erro=True,
                     form=form_data,
                 )
@@ -2302,7 +2327,8 @@ def index():
                     "status": status_publicacao,
                 })
                 etapas[etapa_atual]["status"] = f"Concluída ({status_publicacao})"
-                if any(pai and pai["status"] == "PAUSED" for pai in (grupo, campanha)):
+                bloqueado = any(pai and pai["status"] == "PAUSED" for pai in (grupo, campanha))
+                if bloqueado:
                     instrucao = ("Abra Meus Anúncios e clique em Ativar." if g.get("cliente")
                                  else "Confira a ativação na Meta.")
                     avisos.append("A entrega está bloqueada por uma campanha ou conjunto reutilizado "
@@ -2323,6 +2349,10 @@ def index():
                 mensagem += "\nNenhuma estrutura foi excluída. Confira a Meta antes de reenviar."
         if avisos:
             mensagem += "\n" + "\n".join(f"Aviso: {aviso}" for aviso in avisos)
+        if not is_erro:
+            return render_template("sucesso.html", estilos=ESTILOS_SAAS, etapas=etapas,
+                                   mensagem=mensagem, detalhe=detalhe, bloqueado=bloqueado,
+                                   pausado=status_publicacao == "PAUSED", titulo=titulo)
 
     return render_template_string(
         HTML_TEMPLATE, mensagem=mensagem, is_erro=is_erro, form=form_data, etapas=etapas,

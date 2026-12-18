@@ -28,7 +28,7 @@ class Publicacao(TestCase):
         cls.web = carregar_app()
 
     def setUp(self):
-        self.cliente = dict(id=2, nome="Teste", meta_ad_account_id="123")
+        self.cliente = dict(id=2, nome="Teste", meta_ad_account_id="123", meta_page_id="777")
         self.camp = dict(id="10", account_id="123", objective="OUTCOME_TRAFFIC",
                          status="PAUSED", name="Campanha antiga", daily_budget="3000")
         self.grupo = dict(id="20", campaign_id="10", status="ACTIVE", name="Grupo 1",
@@ -71,7 +71,7 @@ class Publicacao(TestCase):
                       criativo_arquivo=(BytesIO(b"video"), "arquivo.mp4"))
         campos.update(opcoes)
         resposta = self.client.post("/", data=campos).get_data(as_text=True)
-        self.assertEqual("Anúncio criado com sucesso" in resposta, sucesso)
+        self.assertEqual("Anúncio enviado com sucesso!" in resposta, sucesso)
         return resposta
 
     def test_reuso_pausada_com_quatro_ativos_e_outros_pausados(self):
@@ -79,6 +79,46 @@ class Publicacao(TestCase):
         self.enviar(forcar_trilha="1")
         self.assertEqual(set(self.criados), {"adcreatives", "ads"})
         self.assertEqual(self.criados["ads"]["adset_id"], "20")
+
+    def test_cadastro_preenche_contatos_e_prevalece_sobre_pagina_enviada(self):
+        self.cliente.update(whatsapp="11999999999", instagram_perfil="@loja")
+        pagina = self.client.get("/").get_data(as_text=True)
+        self.assertIn('value="@loja"', pagina)
+        self.assertIn('value="11999999999"', pagina)
+        self.assertIn('id="page-panel" aria-labelledby="creative-title" hidden', pagina)
+        self.assertIn('data-default="777"', pagina)
+        self.assertEqual(pagina.count('<option value="AL"'), 1)
+        self.assertEqual(len(self.web.ESTADOS_BR), 27)
+        with patch.object(self.web, "montar_criativo", return_value={}) as montar:
+            self.enviar(page_id="888", whatsapp_numero="21999999999")
+            self.assertEqual(montar.call_args.args[2], "777")
+            self.assertEqual(montar.call_args.args[6]["whatsapp_numero"], "5521999999999")
+
+    def test_pagina_unica_sem_cadastro(self):
+        self.cliente["meta_page_id"] = None
+        with patch.object(self.web, "consultar_paginas", return_value=[{"id": "77"}]):
+            self.enviar(page_id="")
+
+    def test_pagina_de_outra_conta(self):
+        self.cliente["meta_page_id"] = None
+        with patch.object(self.web, "consultar_paginas", return_value=[{"id": "77"}]):
+            self.enviar(False, page_id="999")
+        self.assertFalse(self.criados)
+
+    def test_sucesso_recolhido_e_proximos_passos(self):
+        pagina = self.enviar(status_publicacao="PAUSED")
+        self.assertIn("salvo pausado", pagina)
+        self.assertIn('href="/meus-anuncios">Ir para Meus Anúncios', pagina)
+        self.assertIn('href="/">Criar outro anúncio', pagina)
+        visivel, detalhes = pagina.split("<details>")
+        self.assertNotIn("OUTCOME_", visivel)
+        self.assertNotIn("ID: <code>", visivel)
+        self.assertIn("Ver detalhes técnicos", detalhes)
+        self.assertIn("ID: <code>41", detalhes)
+
+    def test_sucesso_ativo_em_analise(self):
+        self.camp["status"] = "ACTIVE"
+        self.assertIn("análise da Meta", self.enviar())
 
     def test_resumo_de_estruturas_antigas(self):
         self.camp["name"] = "Estratégia de Público Aberto | Tráfego"

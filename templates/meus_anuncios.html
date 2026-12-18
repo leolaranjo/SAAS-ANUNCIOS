@@ -34,12 +34,15 @@
   .anuncios td[data-label]::before {content:attr(data-label);display:inline-block;width:42%;font-size:.85rem;color:#526078}
   .anuncios td button {width:100%}
 }
+#vazio {text-align:center;padding:36px 14px;background:#f6f7ff;border-radius:16px}
+#vazio p {margin:10px auto 20px;color:#526078}
+#vazio a {display:inline-block;padding:12px 16px;border-radius:12px;font-weight:700;text-decoration:none}
 </style>
 </head>
 <body>
 <main class="anuncios">
   <nav><strong style="margin-right:auto">{{ g.nome }}</strong>
-    <a href="{{ url_for('index') }}">Criar campanha</a><a href="/logout">Sair</a>
+    <a href="{{ url_for('index') }}">Criar anúncio</a><a href="/logout">Sair</a>
   </nav>
   <section>
     <h1>Meus Anúncios</h1>
@@ -53,9 +56,14 @@
       <button class="principal">Atualizar</button>
     </form>
     <div role="status"></div><div role="alert"></div>
-    <div style="overflow:auto">
+    <div id="vazio" hidden>
+      <h2>Você ainda não tem anúncios</h2>
+      <p>Escolha o que quer divulgar e separe uma foto ou um vídeo do seu negócio.</p>
+      <a class="principal" href="{{ url_for('index') }}">Criar meu primeiro anúncio</a>
+    </div>
+    <div id="lista" style="overflow:auto" hidden>
       <table aria-label="Resultados por anúncio">
-        <thead><tr><th>Anúncio</th><th>Status</th><th>CPC</th><th>Cliques</th><th>Valor gasto</th><th>Ação</th></tr></thead>
+        <thead><tr><th>Anúncio</th><th>Status</th><th>Custo por clique</th><th>Cliques</th><th>Valor gasto</th><th>Ação</th></tr></thead>
         <tbody></tbody>
       </table>
     </div>
@@ -71,9 +79,13 @@ const mais = document.querySelector('#mais');
 const aviso = document.querySelector('[role=alert]');
 const info = document.querySelector('[role=status]');
 let cursor = null;
-const nomes = {ACTIVE:'Ativo', PAUSED:'Pausado', CAMPAIGN_PAUSED:'Campanha pausada',
-  ADSET_PAUSED:'Conjunto pausado', PENDING_REVIEW:'Em análise', DISAPPROVED:'Reprovado',
-  ARCHIVED:'Arquivado', DELETED:'Excluído', WITH_ISSUES:'Com problemas'};
+const vazio = document.querySelector('#vazio');
+const lista = document.querySelector('#lista');
+const nomes = {ACTIVE:'No ar', PAUSED:'Pausado', CAMPAIGN_PAUSED:'Aguardando ativação',
+  ADSET_PAUSED:'Aguardando ativação', PENDING_REVIEW:'Em análise pela Meta', DISAPPROVED:'Reprovado pela Meta',
+  ARCHIVED:'Arquivado', DELETED:'Excluído', WITH_ISSUES:'Precisa de atenção',
+  IN_PROCESS:'Em processamento', PREAPPROVED:'Pré-aprovado', PENDING_BILLING_INFO:'Verifique o pagamento',
+  SCHEDULED:'Programado', COMPLETED:'Encerrado', PENDING:'Aguardando confirmação'};
 
 async function requisicao(url, opcoes) {
   const controle = new AbortController();
@@ -104,12 +116,12 @@ function mostrar(linha, ad) {
     td.append(small);
   }
   detalhe(celula(ad.nome), 'ID ' + ad.id);
-  const estado = celula(nomes[ad.status] || ad.status || 'Indisponível', 'Status');
-  if (ad.status === 'ACTIVE') estado.className = 'ativo';
-  if (ad.entrega && ad.entrega !== ad.status) detalhe(estado, nomes[ad.entrega] || ad.entrega);
+  const situacao = ad.status === 'ACTIVE' ? ad.entrega : ad.status;
+  const estado = celula(Object.hasOwn(nomes, situacao) ? nomes[situacao] : 'Situação indisponível', 'Status');
+  if (situacao === 'ACTIVE') estado.className = 'ativo';
   const m = ad.metricas;
   const moeda = m && new Intl.NumberFormat('pt-BR', {style:'currency',currency:m.moeda});
-  celula(m && m.cpc !== null ? moeda.format(m.cpc) : '—','CPC');
+  celula(m && m.cpc !== null ? moeda.format(m.cpc) : '—','Custo por clique');
   celula(m ? m.cliques.toLocaleString('pt-BR') : '—','Cliques');
   celula(m ? moeda.format(m.gasto) : '—','Valor gasto');
   const acao = celula('—');
@@ -141,9 +153,9 @@ function mostrar(linha, ad) {
         return;
       }
       ad.status = dados.status;
-      ad.entrega = null;
+      ad.entrega = ativar ? 'PENDING' : 'PAUSED';
       mostrar(linha, ad);
-      info.textContent = ad.nome + ' · ' + nomes[ad.status] + '. Atualize para conferir a entrega.';
+      info.textContent = ad.nome + (ativar ? ' · Ativação solicitada. Atualize para conferir a entrega.' : ' · Pausado.');
     } finally { bloquear(false); }
   }
 }
@@ -153,16 +165,18 @@ async function carregar(proxima = false) {
   info.textContent = 'Consultando a Meta…';
   const params = new URLSearchParams({periodo:periodo.value});
   if (proxima) params.set('cursor', cursor);
-  else { tabela.replaceChildren(); cursor = null; mais.hidden = true; }
+  else { tabela.replaceChildren(); cursor = null; mais.hidden = lista.hidden = vazio.hidden = true; }
   try {
     const dados = await requisicao(endpoint + '?' + params);
     if (dados.erro) { aviso.textContent = dados.erro; info.textContent = ''; return; }
     for (const ad of dados.anuncios) mostrar(tabela.insertRow(), ad);
     cursor = dados.cursor;
     mais.hidden = !cursor;
+    lista.hidden = !tabela.rows.length;
+    vazio.hidden = Boolean(tabela.rows.length || cursor);
     info.textContent = tabela.rows.length
-      ? 'Anúncios exibidos: ' + tabela.rows.length + ' · CPC = custo por clique. Traço indica dado indisponível.'
-      : 'Nenhum anúncio encontrado.';
+      ? 'Anúncios exibidos: ' + tabela.rows.length + ' · Traço indica dado indisponível.'
+      : '';
   } finally { bloquear(false); }
 }
 document.querySelector('.filtros').onsubmit = e => { e.preventDefault(); carregar(); };
