@@ -1,4 +1,6 @@
 import json
+from contextlib import contextmanager
+from threading import Lock
 from decimal import Decimal, InvalidOperation
 import logging
 import math
@@ -67,17 +69,6 @@ ESTADOS_BR = dict(zip(
      "Rio Grande do Norte", "Rio Grande do Sul", "Rondônia", "Roraima", "Santa Catarina",
      "São Paulo", "Sergipe", "Tocantins"),
 ))
-
-OPCOES_PUBLICO = {
-    "poder_compra": ("Baixo", "Médio", "Alto Padrão", "Geral"),
-    "genero": ("Masculino", "Feminino"),
-    "localizacao_tipos": ("Brasil", "Estado", "Cidade", "Bairro"),
-}
-CAMPOS_LOCALIZACAO = {
-    "Estado": ("loc_estado", "Ex: AL, SP, RJ"),
-    "Cidade": ("loc_cidade", "Ex: Maceió, São Paulo"),
-    "Bairro": ("loc_bairro", "Ex: Antares, Ponta Verde"),
-}
 
 HTML_TEMPLATE = """
 <!doctype html>
@@ -459,24 +450,23 @@ HTML_TEMPLATE = """
       </div>
       <span class="badge">
         <svg class="icon" aria-hidden="true"><use href="#shield"/></svg>
-        Proteção de Trilha
+        Público aberto
       </span>
     </header>
 
     <main class="workspace">
       <div class="intro">
-        <h1>Configurar campanha</h1>
-        <p>Planeje o orçamento e escolha como publicar sua campanha na Meta.</p>
+        <h1>Criar anúncio</h1>
+        <p>Reutilizamos a campanha pelo objetivo e o conjunto pela cidade ou região, com até 5 anúncios ativos por grupo.</p>
       </div>
 
       {% if mensagem %}
-        {% set aviso_trilha = is_erro and mensagem.startswith('Trilha já existente') %}
-        <section class="notice{% if aviso_trilha %} warning{% elif is_erro %} error{% endif %}" role="{{ 'alert' if is_erro else 'status' }}">
+        <section class="notice{% if is_erro %} error{% endif %}" role="{{ 'alert' if is_erro else 'status' }}">
           <span class="notice-icon">
             <svg class="icon" aria-hidden="true"><use href="{{ '#alert' if is_erro else '#check' }}"/></svg>
           </span>
           <div>
-            <h2>{{ 'Trilha já cadastrada' if aviso_trilha else ('Criação do anúncio incompleta' if is_erro and etapas else ('Não foi possível criar a campanha' if is_erro else 'Anúncio criado com sucesso')) }}</h2>
+            <h2>{{ ('Criação do anúncio incompleta' if is_erro and etapas else ('Não foi possível criar a campanha' if is_erro else 'Anúncio criado com sucesso')) }}</h2>
             <p>{{ mensagem }}</p>
             {% if etapas %}
               <ol class="stage-list" aria-label="Etapas de criação na Meta">
@@ -515,55 +505,21 @@ HTML_TEMPLATE = """
               </div>
             </fieldset>
 
-            {% for campo, titulo in (('poder_compra', 'Poder de Compra'), ('genero', 'Gênero'), ('localizacao_tipos', 'Localização')) %}
-              <fieldset class="audience" data-audience data-error="Selecione pelo menos uma opção em {{ titulo }}.">
-                <legend>{{ titulo }}</legend>
-                <div class="audience-options">
-                  {% for opcao in form.opcoes_publico[campo] %}
-                    <label class="audience-option">
-                      <input type="checkbox" name="{{ campo }}" value="{{ opcao }}" aria-describedby="{{ campo }}-erro"{% if opcao in form[campo] %} checked{% endif %}>
-                      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                        <rect x="3" y="3" width="18" height="18" rx="5"/>
-                        <path class="tick" d="m7 12 3 3 7-7"/>
-                      </svg>
-                      {{ opcao }}
-                    </label>
-                  {% endfor %}
+            <fieldset class="audience">
+              <legend>Público aberto · Foco no vídeo</legend>
+              <div class="pair">
+                <div class="field">
+                  <label for="loc_cidade">Cidade</label>
+                  <input id="loc_cidade" name="loc_cidade" value="{{ form.loc_cidade }}" placeholder="Ex.: Maceió" maxlength="100">
                 </div>
-                <p class="audience-error" id="{{ campo }}-erro" hidden></p>
-
-                {% if campo == 'localizacao_tipos' %}
-                  {% for tipo, (nome, exemplo) in form.campos_localizacao.items() %}
-                    {% set selecionado = tipo in form.localizacao_tipos %}
-                    <div class="location-detail{% if tipo == 'Bairro' %} pair{% else %} field{% endif %}" data-location="{{ tipo }}"{% if not selecionado %} hidden{% endif %}>
-                      {% if tipo == 'Bairro' %}<div class="field">{% endif %}
-                        <label for="{{ nome }}">{{ tipo }}</label>
-                        <input id="{{ nome }}" name="{{ nome }}" type="text" placeholder="{{ exemplo }}" value="{{ form[nome] }}"{% if selecionado %} required{% else %} disabled{% endif %}>
-                      {% if tipo == 'Bairro' %}
-                        </div>
-                        <div class="field">
-                          <label for="loc_raio_km">Raio (km)</label>
-                          <input id="loc_raio_km" name="loc_raio_km" type="number" min="1" max="80" value="{{ form.loc_raio_km }}" placeholder="3"{% if not selecionado %} disabled{% endif %}>
-                        </div>
-                      {% endif %}
-                    </div>
-                  {% endfor %}
-                {% endif %}
-              </fieldset>
-              {% if campo == 'genero' %}
-                <div class="pair" style="grid-template-columns: repeat(2, minmax(0, 1fr))">
-                  <div class="field">
-                    <label for="age_min">Idade mínima</label>
-                    <input id="age_min" name="age_min" type="number" min="18" max="65" value="{{ form.age_min }}">
-                  </div>
-                  <div class="field">
-                    <label for="age_max">Idade máxima</label>
-                    <input id="age_max" name="age_max" type="number" min="18" max="65" value="{{ form.age_max }}">
-                  </div>
+                <div class="field">
+                  <label for="loc_estado">Estado ou UF</label>
+                  <input id="loc_estado" name="loc_estado" value="{{ form.loc_estado }}" placeholder="Ex.: AL" maxlength="60">
                 </div>
-              {% endif %}
-            {% endfor %}
-            <noscript>Ative o JavaScript para exibir os campos de localização ao selecionar Estado, Cidade ou Bairro.</noscript>
+              </div>
+              <small>Informe uma cidade ou um estado. Com ambos, o estado serve apenas para identificar a cidade. Novos conjuntos não restringem idade, gênero ou interesses.</small>
+            </fieldset>
+            <small>Orçamento e prazo valem para novas estruturas. Campanhas e conjuntos reutilizados mantêm o orçamento, a validade, o público e o status atuais.</small>
 
             <div class="pair">
               <div class="field">
@@ -707,21 +663,12 @@ HTML_TEMPLATE = """
                 <option value="PAUSED"{% if form.status_publicacao != 'ACTIVE' %} selected{% endif %}>Criar pausada (Recomendado)</option>
                 <option value="ACTIVE"{% if form.status_publicacao == 'ACTIVE' %} selected{% endif %}>Publicar ativa (No ar)</option>
               </select>
-              <small id="aviso-publicacao">Uma campanha ativa pode começar a gerar gastos assim que a Meta liberar a veiculação.</small>
+              <small id="aviso-publicacao">Ativar o anúncio pode gerar gastos. Uma campanha ou conjunto pausado continuará pausado.</small>
             </div>
-
-            <label class="override">
-              <input type="checkbox" name="forcar_trilha" value="1"{% if form.forcar_trilha %} checked{% endif %}>
-              <svg class="icon" aria-hidden="true"><use href="#shield"/></svg>
-              <span>
-                <strong>Criar nova campanha mesmo se já existir</strong>
-                <small>Permite criar outra campanha com a mesma trilha neste envio.</small>
-              </span>
-            </label>
 
             <button class="submit" type="submit">
               <span class="spinner" aria-hidden="true"></span>
-              <span id="submit-label">Criar campanha</span>
+              <span id="submit-label">Criar anúncio</span>
               <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>
             </button>
           </form>
@@ -735,8 +682,7 @@ HTML_TEMPLATE = """
           <dl aria-live="polite">
             <div><dt>Objetivo</dt><dd id="objective-preview">—</dd></div>
             <div><dt>Destino</dt><dd id="destination-preview">—</dd></div>
-            <div><dt>Poder de Compra</dt><dd id="power-preview">—</dd></div>
-            <div><dt>Gênero</dt><dd id="gender-preview">—</dd></div>
+            <div><dt>Público de novos grupos</dt><dd>Aberto</dd></div>
             <div><dt>Localização</dt><dd id="location-preview">—</dd></div>
             <div>
               <dt>Orçamento diário estimado</dt>
@@ -1033,17 +979,13 @@ HTML_TEMPLATE = """
       pageId.focus();
     });
     schedulePageLookup();
-    const audienceGroups = form.querySelectorAll('[data-audience]');
-    const locationDetails = form.querySelectorAll('[data-location]');
-    const powerPreview = document.querySelector('#power-preview');
-    const genderPreview = document.querySelector('#gender-preview');
     const locationPreview = document.querySelector('#location-preview');
     const submit = form.querySelector('[type="submit"]');
     const submitLabel = document.querySelector('#submit-label');
     const publicationStatus = form.elements.status_publicacao;
     function updateSubmitLabel() {
       submitLabel.textContent = publicationStatus.value === 'ACTIVE'
-        ? 'Publicar campanha ativa' : 'Criar campanha pausada';
+        ? 'Publicar anúncio ativo' : 'Criar anúncio pausado';
     }
     publicationStatus.addEventListener('change', updateSubmitLabel);
     updateSubmitLabel();
@@ -1053,46 +995,12 @@ HTML_TEMPLATE = """
     const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
     const date = new Intl.DateTimeFormat('pt-BR');
 
-    function selectedOptions(name) {
-      return Array.from(form.querySelectorAll('input[name="' + name + '"]:checked'), input => input.value);
-    }
-
     function updateAudience() {
-      for (const group of audienceGroups) {
-        const first = group.querySelector('input[type="checkbox"]');
-        const hasChoice = group.querySelector('input[type="checkbox"]:checked') !== null;
-        first.setCustomValidity(hasChoice ? '' : group.dataset.error);
-        if (hasChoice) {
-          const error = group.querySelector('.audience-error');
-          error.hidden = true;
-          error.textContent = '';
-        }
-      }
-
-      const locations = selectedOptions('localizacao_tipos');
-      const labels = locations.includes('Brasil') ? ['Brasil'] : [];
-      for (const detail of locationDetails) {
-        const active = locations.includes(detail.dataset.location);
-        const text = detail.querySelector('input[type="text"]');
-        const radius = detail.querySelector('input[type="number"]');
-        detail.hidden = !active;
-        text.disabled = !active;
-        text.required = active;
-        const value = text.value.trim();
-        text.setCustomValidity(active && !value ? 'Preencha este campo.' : '');
-        if (radius) radius.disabled = !active;
-        if (active) {
-          let label = detail.dataset.location;
-          if (value) label += ': ' + value;
-          if (radius) {
-            if (!radius.validity.badInput && radius.validity.valid) label += ' (' + (radius.value || '3') + ' km)';
-          }
-          labels.push(label);
-        }
-      }
-      powerPreview.textContent = selectedOptions('poder_compra').join(' / ') || '—';
-      genderPreview.textContent = selectedOptions('genero').join(' + ') || '—';
-      locationPreview.textContent = labels.join(' • ') || '—';
+      const city = form.elements.loc_cidade;
+      const region = form.elements.loc_estado;
+      const location = [city.value.trim(), region.value.trim()].filter(Boolean).join(' / ');
+      city.setCustomValidity(location ? '' : 'Informe a cidade ou o estado.');
+      locationPreview.textContent = location || '—';
     }
 
     function updatePreview() {
@@ -1128,13 +1036,6 @@ HTML_TEMPLATE = """
       });
     }
     for (const group of form.querySelectorAll('.chips')) group.hidden = false;
-    form.addEventListener('invalid', (event) => {
-      const group = event.target.closest('[data-audience]');
-      if (!group || event.target.type !== 'checkbox') return;
-      const error = group.querySelector('.audience-error');
-      error.textContent = group.dataset.error;
-      error.hidden = false;
-    }, true);
     form.addEventListener('input', updatePreview);
     form.addEventListener('change', updatePreview);
     form.addEventListener('submit', (event) => {
@@ -1143,13 +1044,13 @@ HTML_TEMPLATE = """
         return;
       }
       if (publicationStatus.value === 'ACTIVE' && !window.confirm(
-        'Publicar a campanha, o conjunto e o anúncio como ativos? A veiculação poderá gerar gastos assim que a Meta aprovar o anúncio.'
+        'Publicar o anúncio ativo? Estruturas reutilizadas mantêm o orçamento e a programação existentes. A veiculação poderá gerar gastos assim que a Meta aprovar o anúncio.'
       )) {
         event.preventDefault();
         return;
       }
       submit.disabled = true;
-      submitLabel.textContent = 'Criando campanha na Meta...';
+      submitLabel.textContent = 'Criando anúncio na Meta...';
       form.setAttribute('aria-busy', 'true');
     });
     window.addEventListener('pageshow', () => {
@@ -1723,12 +1624,21 @@ def consultar_paginas(account_id, token):
     return alternativas if alternativas is not None else vinculadas
 
 
+def conta_publicacao():
+    if session.get("is_admin") is True:
+        return normalizar_account_id(DEFAULT_ACCOUNT_ID), DEFAULT_TOKEN.strip()
+    chave = g.cliente["id"]
+    conta = (g.cliente["meta_ad_account_id"] or "").strip() or os.getenv(f"META_AD_ACCOUNT_ID_{chave}", "")
+    token = os.getenv(f"META_ACCESS_TOKEN_{chave}", "").strip() or DEFAULT_TOKEN.strip()
+    conta = normalizar_account_id(conta.lower())
+    return (conta, token) if re.fullmatch(r"act_[0-9]+", conta) else ("", "")
+
+
 @app.post("/api/paginas")
 @protegido
 def api_paginas():
     resultado = {"ok": False, "pages": [], "default_page_id": DEFAULT_PAGE_ID}
-    account_id = DEFAULT_ACCOUNT_ID
-    token = DEFAULT_TOKEN
+    account_id, token = conta_publicacao()
     if not account_id or not token:
         return jsonify(resultado), 422
 
@@ -1744,8 +1654,7 @@ def api_paginas():
 @app.post("/api/pixels")
 @protegido
 def api_pixels():
-    conta = normalizar_account_id(DEFAULT_ACCOUNT_ID)
-    token = DEFAULT_TOKEN
+    conta, token = conta_publicacao()
     if not conta or not token:
         return jsonify(ok=False, pixels=[], erro="Conta Meta não configurada."), 422
 
@@ -1769,20 +1678,6 @@ def consultar_status_financeiro(account_id, token):
         return display_saldo, balance_reais
     except requests.RequestException:
         return None, None
-
-
-def buscar_campanha_por_trilha(account_id, token, trilha):
-    """Evita misturar públicos verificando se já existe campanha para a trilha."""
-    url = f"https://graph.facebook.com/{API_VERSION}/{account_id}/campaigns"
-    params = {"fields": "id,name,status", "access_token": token}
-    try:
-        resp = requests.get(url, params=params, timeout=15).json()
-        for camp in resp.get("data", []):
-            if trilha.lower() in camp.get("name", "").lower():
-                return camp
-    except requests.RequestException:
-        return None
-    return None
 
 
 class ErroMeta(Exception):
@@ -2119,92 +2014,143 @@ def normalizar_local(valor):
     ).strip()
 
 
-def buscar_local_meta(token, nome, tipos, estado="", cidade="", chave_cidade=""):
-    params = {
+def paginas_meta(recurso, token, campos, etapa):
+    """Só termina sem resultados se a Meta confirmou a última página."""
+    params = {"fields": campos, "limit": 100}
+    vistos = set()
+    while True:
+        resposta = consultar_objeto_meta(requests.get, recurso, token, etapa, params=dict(params))
+        itens = resposta.get("data")
+        if not isinstance(itens, list) or not all(isinstance(i, dict) for i in itens):
+            raise ErroMeta(f"{etapa}: resposta incompleta. Tente novamente.")
+        yield from itens
+        pagina = resposta.get("paging") or {}
+        if not pagina.get("next"):
+            return
+        cursor = (pagina.get("cursors") or {}).get("after")
+        if not cursor or cursor in vistos:
+            raise ErroMeta(f"{etapa}: não foi possível confirmar todas as páginas.")
+        vistos.add(cursor)
+        params["after"] = cursor
+
+
+def resolver_publico(form, token):
+    cidade = form["loc_cidade"]
+    estado = ESTADOS_BR.get(form["loc_estado"].upper(), form["loc_estado"])
+    tipo = "city" if cidade else "region"
+    nome = cidade or estado
+    encontrados = {}
+    resposta = consultar_objeto_meta(requests.get, "search", token, "Localização", params={
         "type": "adgeolocation", "q": nome, "country_code": "BR",
-        "location_types": json.dumps(tipos), "add_location_coords": "true",
-    }
-    if chave_cidade:
-        params["key"] = chave_cidade
-    resultado = consultar_objeto_meta(
-        requests.get, "search", token, "Busca de localização", params=params,
-    )
-    correspondencias = []
-    nome_normalizado = normalizar_local(nome)
-    estado_normalizado = normalizar_local(ESTADOS_BR.get(estado.upper(), estado))
-    for item in resultado.get("data") or []:
-        if not isinstance(item, dict) or item.get("country_code") != "BR" or not item.get("key"):
+        "location_types": json.dumps([tipo]), "limit": 100,
+    })
+    for item in resposta.get("data") or []:
+        if item.get("type") != tipo or item.get("country_code") != "BR" or not item.get("key"):
             continue
-        if item.get("type") not in tipos:
+        if normalizar_local(item.get("name", "")) != normalizar_local(nome):
             continue
-        exato = normalizar_local(str(item.get("name") or "")) == nome_normalizado
-        if not exato and item["type"] != "city":
+        regiao = item.get("region") or ""
+        regiao = ESTADOS_BR.get(regiao.upper(), regiao)
+        if cidade and estado and normalizar_local(regiao) != normalizar_local(estado):
             continue
-        regiao = str(item.get("region") or "")
-        mesma_uf = normalizar_local(ESTADOS_BR.get(regiao.upper(), regiao)) == estado_normalizado
-        municipio = item.get("city") or ""
-        if item["type"] != "city" and estado and regiao and not mesma_uf:
-            continue
-        if cidade and municipio and normalizar_local(str(municipio)) != normalizar_local(cidade):
-            continue
-        correspondencias.append(((exato, bool(estado) and mesma_uf), item))
-    if not correspondencias:
-        return None
-    return max(correspondencias, key=lambda par: par[0])[1]
+        encontrados[str(item["key"])] = item
+    if not encontrados:
+        raise ErroMeta("Localização não confirmada na Meta. Confira a cidade e a UF.")
+    if len(encontrados) > 1 or (resposta.get("paging") or {}).get("next"):
+        raise ErroMeta("Localização ambígua. Informe o nome completo e a UF da cidade.")
+    chave, local = next(iter(encontrados.items()))
+    rotulo = local["name"]
+    if cidade and local.get("region"):
+        rotulo += " / " + local["region"]
+    area = "cities" if cidade else "regions"
+    return {"geo_locations": {area: [{"key": chave}]}}, rotulo
 
 
-def montar_targeting(form, token, avisos):
-    tipos = form["localizacao_tipos"]
-    geo = {"countries": ["BR"]} if "Brasil" in tipos else {}
-    estado = form["loc_estado"] if "Estado" in tipos else ""
-    estado = ESTADOS_BR.get(estado.upper(), estado)
-    cidade = form["loc_cidade"] if "Cidade" in tipos else ""
-    chave_cidade = ""
-    for tipo in ("Estado", "Cidade", "Bairro"):
-        if tipo not in tipos:
+def campanha_objetivo(conta, token, objetivo):
+    candidatas = []
+    for item in paginas_meta(f"{conta}/campaigns", token,
+                             "id,account_id,name,objective,status,daily_budget,lifetime_budget",
+                             "Busca de campanhas"):
+        if item.get("status") in ("ARCHIVED", "DELETED"):
             continue
-        nome = {"Estado": estado, "Cidade": cidade, "Bairro": form["loc_bairro"]}[tipo]
+        if not item.get("objective") or not item.get("status") or not item.get("id"):
+            raise ErroMeta("A Meta não confirmou o objetivo ou status de uma campanha.")
+        if str(item["account_id"]) != conta[4:]:
+            raise ErroMeta("A conta da campanha não foi confirmada.")
+        if item["objective"] == objetivo and item["status"] in ("ACTIVE", "PAUSED"):
+            candidatas.append(item)
+    return min(candidatas, key=lambda c: (c["status"] != "ACTIVE", int(c["id"])), default=None)
+
+
+def mesma_area(targeting, publico):
+    geo = targeting.get("geo_locations")
+    if not isinstance(geo, dict):
+        raise ErroMeta("Não foi possível validar a localização de um conjunto.")
+    area, locais = next(iter(publico["geo_locations"].items()))
+    # A Meta inclui metadados e raio na resposta. A chave identifica a cidade/região.
+    if any(v for k, v in geo.items() if k not in (area, "location_types")):
+        return False
+    atual = geo.get(area) or []
+    return len(atual) == 1 and str(atual[0]["key"]) == locais[0]["key"]
+
+
+LIMITE_ATIVOS = 5
+
+
+def ativos_conjunto(conjunto_id, token):
+    ativos = set()
+    for anuncio in paginas_meta(f"{conjunto_id}/ads", token, "id,adset_id,status",
+                                "Contagem dos anúncios ativos"):
+        if not anuncio.get("status") or not anuncio.get("id") or str(anuncio.get("adset_id")) != conjunto_id:
+            raise ErroMeta("Não foi possível verificar os anúncios do conjunto.")
+        if anuncio["status"] == "ACTIVE":
+            ativos.add(anuncio["id"])
+    return len(ativos)
+
+
+def grupo_disponivel(campanha_id, token, publico):
+    grupos = {}
+    numero = 0
+    for item in paginas_meta(f"{campanha_id}/adsets", token,
+                             "id,campaign_id,name,status,targeting,end_time", "Busca de conjuntos"):
+        if item.get("status") in ("DELETED", "ARCHIVED"):
+            continue
+        if (item.get("status") not in ("ACTIVE", "PAUSED") or not item.get("id")
+                or str(item.get("campaign_id")) != campanha_id or not item.get("targeting")):
+            raise ErroMeta("Não foi possível confirmar os conjuntos da campanha.")
+        if mesma_area(item["targeting"], publico):
+            grupos[str(item["id"])] = item
+            sufixo = re.search(r"Grupo (\d+)$", item.get("name", ""), re.I)
+            if sufixo:
+                numero = max(numero, int(sufixo[1]))
+    contagens = {chave: ativos_conjunto(chave, token) for chave in grupos}
+    for chave in sorted(grupos, key=lambda k: (grupos[k]["status"] != "ACTIVE", int(k))):
+        if contagens[chave] < LIMITE_ATIVOS:
+            return grupos[chave], None
+    return None, max(numero, len(grupos)) + 1
+
+
+_trava_local = Lock()
+
+
+@contextmanager
+def reservar_publicacao(conta, objetivo):
+    """Evita que duas requisições escolham a mesma vaga simultaneamente."""
+    aviso = "Já existe uma publicação em andamento. Aguarde e tente novamente."
+    if DATABASE_URL:
+        with banco() as db:
+            linha = db.execute("SELECT pg_try_advisory_xact_lock(hashtext(?),hashtext(?)) AS livre",
+                               (conta, objetivo)).fetchone()
+            if not linha["livre"]:
+                raise ErroMeta(aviso)
+            yield
+    else:
+        if not _trava_local.acquire(blocking=False):
+            raise ErroMeta(aviso)
         try:
-            if tipo == "Estado":
-                local = buscar_local_meta(token, nome, ["region"])
-                if local:
-                    geo["regions"] = [{"key": str(local["key"])}]
-                    continue
-            elif tipo == "Cidade":
-                local = buscar_local_meta(token, nome, ["city"], estado=estado)
-                if local:
-                    chave_cidade = str(local["key"])
-                    geo["cities"] = [{"key": chave_cidade, "radius": 17, "distance_unit": "kilometer"}]
-                    continue
-            else:
-                local = buscar_local_meta(
-                    token, nome, ["neighborhood", "subcity"], estado=estado, cidade=cidade, chave_cidade=chave_cidade,
-                )
-                if local and local.get("latitude") is not None and local.get("longitude") is not None:
-                    geo["custom_locations"] = [{
-                        "latitude": local["latitude"], "longitude": local["longitude"],
-                        "radius": int(form["loc_raio_km"] or "3"), "distance_unit": "kilometer",
-                    }]
-                    continue
-        except ErroMeta as erro:
-            avisos.append(f"{tipo} {nome}: {erro}")
-        else:
-            avisos.append(f"{tipo} {nome}: a Meta não encontrou uma correspondência utilizável.")
-    if not geo:
-        geo = {"countries": ["BR"]}
-        avisos.append("A Meta não resolveu as localizações selecionadas. Foi aplicado Brasil como localização.")
-
-    genero_unico = len(form["genero"]) == 1
-    local_estrito = any(tipo != "Brasil" for tipo in tipos)
-    targeting = {
-        "geo_locations": geo,
-        "age_min": form["age_min"],
-        "age_max": form["age_max"],
-        "targeting_automation": {"advantage_audience": int(not (genero_unico or local_estrito))},
-    }
-    if genero_unico:
-        targeting["genders"] = [1 if form["genero"][0] == "Masculino" else 2]
-    return targeting
+            yield
+        finally:
+            _trava_local.release()
 
 
 def ler_formulario(campos):
@@ -2222,26 +2168,16 @@ def ler_formulario(campos):
         "instagram_usuario": campos.get("instagram_usuario", "").strip(),
         "pixel_id": campos.get("pixel_id", "").strip(),
         "sem_pixel": campos.get("sem_pixel") == "1",
-        "forcar_trilha": campos.get("forcar_trilha") == "1",
         "evento_conversao": campos.get("evento_conversao", "PURCHASE").strip(),
         "eventos": EVENTOS,
         "cta": campos.get("cta", "SHOP_NOW").strip(),
         "opcoes_cta": OPCOES_CTA,
-        "opcoes_publico": OPCOES_PUBLICO,
-        "age_min": campos.get("age_min", "").strip() or "18",
-        "age_max": campos.get("age_max", "").strip() or "65",
-        "campos_localizacao": CAMPOS_LOCALIZACAO,
-        "loc_raio_km": campos.get("loc_raio_km", "3").strip(),
+        "loc_cidade": " ".join(campos.get("loc_cidade", "").split()),
+        "loc_estado": " ".join(campos.get("loc_estado", "").split()),
         "valor_total": campos.get("valor_total", ""),
         "dias": campos.get("dias", ""),
         "cobranca": campos.get("cobranca", "pre_pago"),
     }
-
-    for campo, opcoes in OPCOES_PUBLICO.items():
-        enviados = campos.getlist(campo)
-        form_data[campo] = [opcao for opcao in opcoes if opcao in enviados]
-    for campo, _ in CAMPOS_LOCALIZACAO.values():
-        form_data[campo] = campos.get(campo, "").strip()
 
     return form_data
 
@@ -2266,15 +2202,9 @@ def index():
     if request.method == "POST":
         cobranca = form_data["cobranca"]
         status_publicacao = form_data["status_publicacao"]
-        forcar_trilha = form_data["forcar_trilha"]
         try:
-            for campo in ("age_min", "age_max"):
-                idade = form_data[campo].lstrip("0")
-                if not re.fullmatch(r"[0-9]{2}", idade) or not 18 <= int(idade) <= 65:
-                    raise ValueError("Informe idades inteiras entre 18 e 65 anos.")
-                form_data[campo] = int(idade)
-            if form_data["age_min"] > form_data["age_max"]:
-                raise ValueError("A idade mínima não pode ser maior que a idade máxima.")
+            if not (form_data["loc_cidade"] or form_data["loc_estado"]):
+                raise ValueError("Informe a cidade ou o estado.")
             validar_objetivo(form_data)
         except ValueError as erro:
             return render_template_string(
@@ -2300,54 +2230,8 @@ def index():
                 form=form_data,
             )
 
-        erros_publico = []
-        for campo, rotulo in (
-            ("poder_compra", "Poder de Compra"),
-            ("genero", "Gênero"),
-            ("localizacao_tipos", "Localização"),
-        ):
-            if not form_data[campo]:
-                erros_publico.append(f"Selecione pelo menos uma opção em {rotulo}.")
-
-        locais = []
-        if "Brasil" in form_data["localizacao_tipos"]:
-            locais.append("Brasil")
-        for tipo, (campo, _) in CAMPOS_LOCALIZACAO.items():
-            if tipo not in form_data["localizacao_tipos"]:
-                continue
-            valor = " ".join(form_data[campo].split())
-            if not valor:
-                erros_publico.append(f"Preencha o campo {tipo}.")
-                continue
-            local = f"{tipo}: {valor}"
-            if tipo == "Bairro":
-                try:
-                    raio = int(form_data["loc_raio_km"] or "3")
-                    if not 1 <= raio <= 80:
-                        raise ValueError
-                    local += f" ({raio} km)"
-                except ValueError:
-                    erros_publico.append("Informe um raio inteiro de 1 a 80 km.")
-            locais.append(local)
-
-        if erros_publico:
-            return render_template_string(
-                HTML_TEMPLATE,
-                mensagem="\n".join(erros_publico),
-                is_erro=True,
-                form=form_data,
-            )
-
-        rotulo_objetivo, _, objetivo_curto = OBJETIVOS[form_data["objetivo"]]
-        trilha = " | ".join((
-            objetivo_curto,
-            "+".join(form_data["genero"]),
-            "/".join(form_data["poder_compra"]),
-            " + ".join(locais),
-        ))
-
-        account_id = normalizar_account_id(DEFAULT_ACCOUNT_ID)
-        token = DEFAULT_TOKEN
+        rotulo_objetivo = OBJETIVOS[form_data["objetivo"]][0]
+        account_id, token = conta_publicacao()
         if not re.fullmatch(r"act_[0-9]+", account_id) or not token:
             return render_template_string(
                 HTML_TEMPLATE,
@@ -2365,22 +2249,6 @@ def index():
             return render_template_string(
                 HTML_TEMPLATE, mensagem=str(erro), is_erro=True, form=form_data, etapas=etapas,
             )
-
-        # Trava de trilha
-        if not forcar_trilha:
-            existente = buscar_campanha_por_trilha(account_id, token, trilha)
-            if existente:
-                return render_template_string(
-                    HTML_TEMPLATE,
-                    mensagem=(
-                        f"Trilha já existente na conta:\n"
-                        f"{existente.get('name')} (Status: {existente.get('status')})\n\n"
-                        f"Para não misturar públicos, use essa campanha ou marque a caixa "
-                        f"'Criar nova campanha mesmo se já existir' e envie novamente."
-                    ),
-                    is_erro=True,
-                    form=form_data,
-                )
 
         page_id = form_data["page_id"] or DEFAULT_PAGE_ID
         if not page_id:
@@ -2412,90 +2280,98 @@ def index():
             elif balance_reais is not None:
                 aviso_saldo = f"\n[PIX / CONTA] Saldo/Fatura retornado pela API: R$ {balance_reais:.2f}"
 
-        inicio = datetime.now()
-        nome_camp = f"ADV+ | {trilha} | {dias}d | R${valor_total:.2f} | {inicio:%d/%m}"
         titulo = form_data["titulo_anuncio"]
         avisos = []
         g.execucao_meta = uuid4().hex
         etapa_atual = None
         try:
             objetivo_meta, conjunto, destino = configurar_objetivo(form_data, page_id, token, avisos=avisos)
-            publico = montar_targeting(form_data, token, avisos)
+            publico, local = resolver_publico(form_data, token)
             if destino[2]:
                 publico["publisher_platforms"] = ["instagram"]
+            with reservar_publicacao(account_id, objetivo_meta):
+                etapa_atual = "Campanha"
+                campanha = campanha_objetivo(account_id, token, objetivo_meta)
+                orcamento_novo = f"R$ {orcamento_diario:.2f}/dia"
+                if campanha:
+                    campanha_id = str(campanha["id"])
+                    nome_camp = campanha.get("name") or campanha_id
+                    etapas["Campanha"].update(id=campanha_id, status=f"Reutilizada ({campanha['status']})")
+                    orcamento_campanha = any(int(campanha.get(k) or 0) > 0
+                                             for k in ("daily_budget", "lifetime_budget"))
+                    if campanha["status"] == "PAUSED":
+                        avisos.append("A campanha permanece pausada.")
+                else:
+                    nome_camp = f"ADV+ | {objetivo_meta}"
+                    campanha_id = criar_objeto_meta(account_id, "campaigns", token, etapa_atual, {
+                        "name": nome_camp, "objective": objetivo_meta, "status": status_publicacao,
+                        "special_ad_categories": [], "daily_budget": centavos_dia,
+                        "bid_strategy": "LOWEST_COST_WITHOUT_CAP",
+                    })
+                    etapas["Campanha"].update(id=campanha_id, status=f"Criada ({status_publicacao})")
+                    orcamento_campanha = True
 
-            etapa_atual = "Campanha"
-            etapas[etapa_atual]["id"] = criar_objeto_meta(account_id, "campaigns", token, etapa_atual, {
-                "name": nome_camp,
-                "objective": objetivo_meta,
-                "status": status_publicacao,
-                "special_ad_categories": [],
-                "daily_budget": centavos_dia,
-                "bid_strategy": "LOWEST_COST_WITHOUT_CAP",
-            })
-            etapas[etapa_atual]["status"] = f"Concluída ({status_publicacao})"
+                etapa_atual = "Conjunto"
+                grupo, numero = grupo_disponivel(campanha_id, token, publico)
+                if grupo:
+                    grupo_id = str(grupo["id"])
+                    nome_grupo = grupo.get("name") or grupo_id
+                    etapas["Conjunto"].update(id=grupo_id, status=f"Reutilizado ({grupo['status']})")
+                    detalhe = "Mantidos público, orçamento e programação existentes."
+                    if grupo.get("end_time"):
+                        detalhe += f"\nTérmino configurado na Meta: {grupo['end_time']}"
+                    if grupo["status"] == "PAUSED":
+                        avisos.append("O conjunto permanece pausado.")
+                else:
+                    nome_grupo = f"Aberto | {local} | Grupo {numero}"
+                    fim_utc = datetime.now(timezone.utc).replace(microsecond=0) + prazo
+                    dados_grupo = {
+                        "name": nome_grupo, "campaign_id": campanha_id, "billing_event": "IMPRESSIONS",
+                        "end_time": fim_utc.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                        "targeting": publico, **conjunto, "status": status_publicacao,
+                    }
+                    if not orcamento_campanha:
+                        dados_grupo.update(daily_budget=centavos_dia, bid_strategy="LOWEST_COST_WITHOUT_CAP")
+                    grupo_id = criar_objeto_meta(account_id, "adsets", token, etapa_atual, dados_grupo)
+                    etapas["Conjunto"].update(id=grupo_id, status=f"Criado ({status_publicacao})")
+                    verba = "Compartilhado com a campanha existente" if campanha and orcamento_campanha else orcamento_novo
+                    detalhe = f"Orçamento: {verba}\nTérmino do conjunto: {fim_utc.astimezone():%d/%m/%Y às %H:%M}"
 
-            etapa_atual = "Conjunto"
-            fim_utc = datetime.now(timezone.utc).replace(microsecond=0) + prazo
-            etapas[etapa_atual]["id"] = criar_objeto_meta(account_id, "adsets", token, etapa_atual, {
-                "name": f"Conjunto | {titulo}",
-                "campaign_id": etapas["Campanha"]["id"],
-                "billing_event": "IMPRESSIONS",
-                "end_time": fim_utc.strftime("%Y-%m-%dT%H:%M:%S%z"),
-                "targeting": publico,
-                **conjunto,
-                "status": status_publicacao,
-            })
-            etapas[etapa_atual]["status"] = f"Concluída ({status_publicacao})"
+                etapa_atual = "Upload"
+                spec = montar_criativo(
+                    account_id, token, page_id, arquivo, capa, extensao, form_data, destino, etapas[etapa_atual],
+                )
+                etapas[etapa_atual]["status"] = "Concluída"
 
-            etapa_atual = "Upload"
-            spec = montar_criativo(
-                account_id, token, page_id, arquivo, capa, extensao, form_data, destino, etapas[etapa_atual],
-            )
-            etapas[etapa_atual]["status"] = "Concluída"
+                etapa_atual = "Criativo"
+                etapas[etapa_atual]["id"] = criar_objeto_meta(account_id, "adcreatives", token, etapa_atual, {
+                    "name": titulo,
+                    "object_story_spec": spec,
+                })
+                etapas[etapa_atual]["status"] = "Concluída"
 
-            etapa_atual = "Criativo"
-            etapas[etapa_atual]["id"] = criar_objeto_meta(account_id, "adcreatives", token, etapa_atual, {
-                "name": titulo,
-                "object_story_spec": spec,
-            })
-            etapas[etapa_atual]["status"] = "Concluída"
-
-            etapa_atual = "Anúncio"
-            etapas[etapa_atual]["id"] = criar_objeto_meta(account_id, "ads", token, etapa_atual, {
-                "name": titulo,
-                "adset_id": etapas["Conjunto"]["id"],
-                "creative": {"creative_id": etapas["Criativo"]["id"]},
-                "status": status_publicacao,
-            })
-            etapas[etapa_atual]["status"] = f"Concluída ({status_publicacao})"
+                etapa_atual = "Anúncio"
+                etapas[etapa_atual]["id"] = criar_objeto_meta(account_id, "ads", token, etapa_atual, {
+                    "name": titulo,
+                    "adset_id": etapas["Conjunto"]["id"],
+                    "creative": {"creative_id": etapas["Criativo"]["id"]},
+                    "status": status_publicacao,
+                })
+                etapas[etapa_atual]["status"] = f"Concluída ({status_publicacao})"
 
             formato = "Vídeo" if extensao in FORMATOS_VIDEO else "Imagem"
             mensagem = (
                 f"Anúncio criado em {status_publicacao} para {g.nome}!\n"
-                f"Objetivo: {rotulo_objetivo}\nNome: {nome_camp}\n"
-                f"Criativo: {formato}\nRitmo diário: R$ {orcamento_diario:.2f}/dia\n"
-                f"Término do conjunto: {fim_utc.astimezone():%d/%m/%Y às %H:%M}"
+                f"Objetivo: {rotulo_objetivo}\nCampanha: {nome_camp}\nConjunto: {nome_grupo}\n"
+                f"Criativo: {formato}\n{detalhe}"
             )
         except Exception as erro:
             is_erro = True
             if etapa_atual:
                 etapas[etapa_atual]["status"] = "Falhou"
             mensagem = str(erro) if isinstance(erro, ErroMeta) else "Falha interna ao criar a campanha."
-            campanha = etapas["Campanha"]
-            if campanha["id"] and not etapas["Anúncio"]["id"]:
-                try:
-                    exclusao = consultar_objeto_meta(
-                        requests.delete, campanha["id"], token, "Exclusão da campanha incompleta",
-                    )
-                    if exclusao.get("success") is not True:
-                        raise ErroMeta("A Meta não confirmou a exclusão.")
-                except Exception as falha:
-                    detalhe = str(falha) if isinstance(falha, ErroMeta) else "Falha interna na exclusão."
-                    mensagem += f"\nExclusão automática não confirmada. Verifique a campanha {campanha['id']} na Meta. {detalhe}"
-                else:
-                    campanha["status"] = "Excluída automaticamente"
-                    mensagem += f"\nCampanha incompleta {campanha['id']} excluída automaticamente."
+            if etapas["Campanha"]["id"] and not etapas["Anúncio"]["id"]:
+                mensagem += "\nNenhuma estrutura foi excluída. Confira a Meta antes de reenviar."
         if avisos:
             mensagem += "\n" + "\n".join(f"Aviso: {aviso}" for aviso in avisos)
         mensagem += aviso_saldo
