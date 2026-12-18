@@ -1,4 +1,5 @@
 import json
+from decimal import Decimal, InvalidOperation
 import logging
 import math
 import secrets
@@ -1179,6 +1180,13 @@ border:0;border-radius:10px;padding:10px 14px;background:#eeefff;color:#3735a6}
 .acesso :is(button,a):hover {filter:brightness(.94)}
 .acesso .linha {display:flex;flex-wrap:wrap;align-items:center;gap:10px}
 .acesso .novo {align-items:end}
+.acesso .abas {margin:12px 0 22px}
+.acesso .filtro {display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.filtro select {font:inherit;border:1px solid #cbd3e1;padding:10px;border-radius:10px;background:white}
+.acesso .metricas {font-variant-numeric:tabular-nums}
+.metricas td:nth-child(2) {font-size:1.05rem;font-weight:800;color:#3735a6;background:#f5f5ff}
+.metricas td:last-child {color:#526078;white-space:normal;min-width:145px}
+.filtro button:disabled {opacity:.65;cursor:wait}
 .novo .field {flex:1 1 190px}
 .acesso .aviso {padding:12px;background:#fff3d9;color:#724009;border-radius:10px;overflow-wrap:anywhere}
 .acesso table {width:100%;text-align:left;border-collapse:collapse;font-size:.86rem}
@@ -1199,7 +1207,96 @@ border:0;border-radius:10px;padding:10px 14px;background:#eeefff;color:#3735a6}
 {% if modo == 'admin' %}
 <div class="linha"><h1 style="margin-right:auto">Painel do Produtor</h1>
 <a class="principal" href="/">Abrir Ferramenta de Anúncios</a><a href="/logout">Sair</a></div>
+<nav class="linha abas" aria-label="Painel do produtor">
+<a href="/admin"{% if not resultados %} class="principal" aria-current="page"{% endif %}>Acessos</a>
+<a href="/admin?aba=resultados"{% if resultados %} class="principal" aria-current="page"{% endif %}>Resultados dos Clientes</a>
+</nav>
 {% for msg in get_flashed_messages() %}<p class="aviso">{{ msg }}</p>{% endfor %}
+{% if resultados %}
+<h2>Resultados dos Clientes · {{ clientes|length }}</h2>
+<form class="filtro" id="filtro-resultados">
+<label for="periodo">Período</label>
+<select id="periodo">
+<option value="today">Hoje</option>
+<option value="last_7d" selected>Últimos 7 dias</option>
+<option value="last_30d">Últimos 30 dias</option>
+</select>
+<button class="principal" type="submit">Atualizar Resultados</button>
+<small role="status" id="progresso"></small>
+</form>
+<p>O CPC é o custo médio por clique na conta de anúncios. Os valores usam a moeda da conta.</p>
+<div style="overflow:auto">
+<table class="metricas">
+<thead><tr><th>Cliente</th><th>CPC</th><th>Cliques</th><th>Valor gasto</th><th>Situação</th></tr></thead>
+<tbody>
+{% for c in clientes %}
+<tr data-endpoint="{{ url_for('resultado_cliente', cliente_id=c.id) }}">
+<td>{{ c.nome }} <small>#{{ c.id }}</small></td>
+<td>—</td><td>—</td><td>—</td><td>Aguardando</td></tr>
+{% else %}
+<tr><td colspan="5">Nenhum cliente cadastrado.</td></tr>
+{% endfor %}
+</tbody></table></div>
+</div>
+<script>
+const filtro = document.querySelector('#filtro-resultados');
+const periodo = document.querySelector('#periodo');
+const botao = filtro.querySelector('button');
+const progresso = document.querySelector('#progresso');
+const linhas = Array.from(document.querySelectorAll('tr[data-endpoint]'));
+async function atualizar() {
+  if (botao.disabled || !linhas.length) return;
+  botao.disabled = periodo.disabled = true;
+  const pendentes = linhas.slice();
+  for (const linha of linhas) {
+    for (const i of [1,2,3]) linha.cells[i].textContent = '—';
+    linha.cells[4].textContent = 'Aguardando';
+  }
+  let prontas = 0;
+  progresso.textContent = 'Consultando…';
+  async function consultar() {
+    while (pendentes.length) {
+      const linha = pendentes.shift();
+      const celulas = linha.cells;
+      celulas[4].textContent = 'Consultando…';
+      const controle = new AbortController();
+      const limite = setTimeout(() => controle.abort(), 30000);
+      try {
+        const resposta = await fetch(linha.dataset.endpoint, {
+          method: 'POST', signal: controle.signal,
+          body: new URLSearchParams({periodo: periodo.value, csrf: {{ session.get('csrf', '')|tojson }}})
+        });
+        if (resposta.status === 403) {
+          celulas[4].textContent = 'Sessão expirada. Entre novamente.';
+          continue;
+        }
+        if (!resposta.ok) throw new Error();
+        const dados = await resposta.json();
+        if (dados.moeda) {
+          const dinheiro = new Intl.NumberFormat('pt-BR', {style:'currency', currency:dados.moeda});
+          celulas[1].textContent = dados.cpc === null ? '—' : dinheiro.format(dados.cpc);
+          celulas[2].textContent = dados.cliques.toLocaleString('pt-BR');
+          celulas[3].textContent = dinheiro.format(dados.gasto);
+        }
+        celulas[4].textContent = dados.aviso;
+      } catch {
+        celulas[4].textContent = 'Consulta indisponível. Tente novamente.';
+      } finally {
+        clearTimeout(limite);
+        progresso.textContent = (++prontas) + ' de ' + linhas.length + ' consultas concluídas';
+      }
+    }
+  }
+  try {
+    await Promise.all(Array.from({length: 3}, consultar));
+  } finally {
+    botao.disabled = periodo.disabled = false;
+  }
+}
+filtro.addEventListener('submit', evento => { evento.preventDefault(); atualizar(); });
+atualizar();
+</script>
+{% else %}
 <h2>Gerar Novo Acesso</h2>
 <form method="post" class="linha novo">
 <input type="hidden" name="csrf" value="{{ session.csrf }}">
@@ -1235,6 +1332,7 @@ document.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
   } catch { window.prompt('Copie o código', b.dataset.copy); }
 });
 </script>
+{% endif %}
 {% else %}
 <h1>{{ 'Acesso do Produtor' if modo == 'produtor' else 'Entrar na ferramenta' }}</h1>
 {% for msg in get_flashed_messages() %}<p class="aviso" role="alert">{{ msg }}</p>{% endfor %}
@@ -1436,9 +1534,73 @@ def admin():
         with banco() as db:
             flash(alterar_acesso(db))
         return redirect(url_for("admin"))
+    if request.args.get("aba") == "resultados":
+        with banco() as db:
+            clientes = db.execute("SELECT id, nome FROM clientes ORDER BY nome, id").fetchall()
+        return tela("admin", clientes=clientes, resultados=True)
     with banco() as db:
         clientes = db.execute("SELECT * FROM clientes ORDER BY id DESC").fetchall()
     return tela("admin", clientes=clientes, status_cliente=status_cliente)
+
+
+def consultar_metricas_meta(conta, token, periodo):
+    try:
+        resposta = requests.get(
+            f"https://graph.facebook.com/v24.0/{conta}/insights",
+            headers={"Authorization": f"Bearer {token}"},
+            params={"fields": "account_currency,cpc,clicks,spend", "level": "account",
+                    "date_preset": periodo},
+            timeout=(3, 8), allow_redirects=False,
+        )
+        corpo = resposta.json()
+        if not resposta.ok or "error" in corpo:
+            codigo = corpo.get("error", {}).get("code")
+            if codigo == 190:
+                return {"aviso": "Token inválido ou expirado"}
+            if codigo in (10, 200) or resposta.status_code == 403:
+                return {"aviso": "Sem permissão para consultar a conta"}
+            return {"aviso": "Não foi possível consultar a Meta"}
+        if not corpo["data"]:
+            return {"aviso": "Sem dados no período"}
+        linha = corpo["data"][0]
+        moeda = linha["account_currency"]
+        cliques = int(linha.get("clicks", 0))
+        gasto = Decimal(linha["spend"])
+        if not re.fullmatch("[A-Z]{3}", moeda) or not gasto.is_finite() or cliques < 0:
+            raise ValueError
+        if not cliques and not gasto:
+            return {"aviso": "Sem dados no período"}
+        cpc = None
+        if cliques:
+            cpc = Decimal(linha["cpc"]) if linha.get("cpc") else gasto / cliques
+            if not cpc.is_finite():
+                raise ValueError
+        return {"moeda": moeda, "cpc": str(cpc) if cpc is not None else None,
+                "gasto": str(gasto), "cliques": cliques,
+                "aviso": "Com dados" if cliques else "Sem cliques no período"}
+    except requests.Timeout:
+        return {"aviso": "Tempo de consulta esgotado"}
+    except (requests.RequestException, ValueError, InvalidOperation, KeyError, TypeError, AttributeError):
+        return {"aviso": "Consulta indisponível. Tente novamente."}
+
+
+@app.post("/admin/resultados/<int:cliente_id>")
+def resultado_cliente(cliente_id):
+    if (session.get("is_admin") is not True or not session.get("csrf")
+            or not compare_digest(session["csrf"].encode(), request.form.get("csrf", "").encode())):
+        abort(403)
+    periodo = request.form.get("periodo")
+    if periodo not in ("today", "last_7d", "last_30d"):
+        abort(400)
+    # A conta global de criação não identifica o titular das métricas.
+    token = os.getenv(f"META_ACCESS_TOKEN_{cliente_id}", "").strip()
+    conta = normalizar_account_id(os.getenv(f"META_AD_ACCOUNT_ID_{cliente_id}", ""))
+    if not token or not re.fullmatch(r"act_[0-9]+", conta):
+        return jsonify(aviso="Sem conexão")
+    with banco() as db:
+        if not db.execute("SELECT 1 FROM clientes WHERE id=?", (cliente_id,)).fetchone():
+            abort(404)
+    return jsonify(consultar_metricas_meta(conta, token, periodo))
 
 
 def listar_recursos_meta(recurso, token):
