@@ -98,7 +98,7 @@ async function requisicao(url, opcoes) {
   try {
     const resposta = await fetch(url, {...opcoes, signal:controle.signal});
     const dados = await resposta.json();
-    if (!resposta.ok) return {detalhes:dados.detalhes, erro:dados.erro || 'Não foi possível concluir a solicitação.'};
+    if (!resposta.ok) return {confirmar:dados.confirmar, detalhes:dados.detalhes, erro:dados.erro || 'Não foi possível concluir a solicitação.'};
     return dados;
   } catch {
     return {erro:'Conexão interrompida. Atualize a lista antes de tentar novamente.'};
@@ -120,7 +120,16 @@ function mostrar(linha, ad) {
     small.textContent = texto;
     td.append(small);
   }
-  detalhe(celula(ad.nome), 'ID ' + ad.id);
+  const nome = celula(ad.nome);
+  detalhe(nome, 'ID ' + ad.id);
+  if (ad.grupo) detalhe(nome, 'Conjunto: ' + ad.grupo);
+  if (ad.termino) detalhe(nome, 'Término: ' + ad.termino);
+  const selo = document.createElement('strong');
+  selo.textContent = ad.fase;
+  selo.style.cssText = 'display:inline-block;margin-top:10px;background:#edf2ff;padding:5px 8px;border-radius:9px;font-size:.8rem;color:#263c84';
+  nome.append(selo);
+  if (ad.fase?.startsWith('Fase')) detalhe(nome,'Evite editar ou pausar o conjunto inteiro antes de completar 7 dias.');
+  if (ad.fase === 'Pronto para avaliar') detalhe(nome,'Compare os resultados. Pause só os vídeos fracos. Pausar um vídeo fraco não reinicia o aprendizado do conjunto.');
   const situacao = ad.status === 'ACTIVE' ? ad.entrega : ad.status;
   const estado = celula(Object.hasOwn(nomes, situacao) ? nomes[situacao] : 'Situação indisponível', 'Status');
   if (situacao === 'ACTIVE') estado.className = 'ativo';
@@ -136,31 +145,41 @@ function mostrar(linha, ad) {
     adicionarAcao(true);
   }
   if (ad.status === 'ACTIVE') adicionarAcao(false);
-  function adicionarAcao(ativar) {
+  if (ad.grupo_status === 'PAUSED' || ad.campanha_status === 'PAUSED') adicionarAcao(true, true);
+  if (ad.grupo_status === 'ACTIVE') adicionarAcao(false, true);
+  function adicionarAcao(ativar, conjunto=false) {
     const botao = document.createElement('button');
-    botao.textContent = ativar ? 'Ativar' : 'Pausar';
+    botao.textContent = (ativar ? 'Ativar' : 'Pausar') + (conjunto ? ' conjunto' : '');
+    botao.style.margin = '3px';
     acao.append(botao);
-    botao.onclick = () => alterar(botao, ativar);
+    botao.onclick = () => alterar(botao, ativar, conjunto);
   }
-  async function alterar(botao, ativar) {
-    if (!confirm(botao.textContent + ' “' + ad.nome + '”?' +
-        (ativar ? ' A campanha e o conjunto também serão ativados se estiverem pausados. Outros anúncios ativos nessas estruturas poderão voltar a gerar gastos.' : ''))) return;
+  async function alterar(botao, ativar, conjunto) {
+    const cedo = conjunto && !ativar && ad.fase !== 'Pronto para avaliar';
+    const alerta = cedo ? ' O teste pode não ter completado 7 dias. Prefira pausar só um vídeo. Deseja pausar o conjunto mesmo assim?' :
+      ativar ? ' Se necessário, a campanha do Filareto Ads e o conjunto também serão ativados.' : '';
+    if (!confirm(botao.textContent + ' “' + (conjunto ? ad.grupo : ad.nome) + '”?' + alerta)) return;
     bloquear(true);
     aviso.textContent = '';
     botao.textContent = 'Enviando…';
     try {
-      const dados = await requisicao(endpoint, {method:'POST',headers:{'X-CSRF-Token':csrf},
-        body:new URLSearchParams({id:ad.id,status:ativar ? 'ACTIVE' : 'PAUSED'})});
+      const enviar = confirmacao => requisicao(endpoint, {method:'POST',headers:{'X-CSRF-Token':csrf},
+        body:new URLSearchParams({id:ad.id,status:ativar ? 'ACTIVE' : 'PAUSED',alvo:conjunto ? 'conjunto' : 'anuncio',confirmacao})});
+      let dados = await enviar('');
+      if (dados.confirmar) {
+        if (!confirm(dados.erro)) { mostrar(linha, ad); return; }
+        dados = await enviar(dados.confirmar);
+      }
       if (dados.erro) {
         mostrarErroMeta(aviso, dados);
         mostrar(linha, ad);
         detalhe(linha.cells[5], dados.erro);
         return;
       }
-      ad.status = dados.status;
-      ad.entrega = ativar ? 'PENDING' : 'PAUSED';
-      mostrar(linha, ad);
-      info.textContent = ad.nome + (ativar ? ' · Ativação solicitada. Atualize para conferir a entrega.' : ' · Pausado.');
+      await carregar();
+      if (!aviso.textContent) {
+        info.textContent = (conjunto ? ad.grupo : ad.nome) + (ativar ? ' · Ativação solicitada.' : ' · Pausa solicitada.');
+      }
     } finally { bloquear(false); }
   }
 }

@@ -1,0 +1,9 @@
+<ol style="padding-left:20px;overflow-wrap:anywhere">
+{% for item in relatorio %}
+  <li><strong>{{ item.titulo }}</strong> · {{ item.estado }}
+    {% if item.anuncio %} · Anúncio nº {{ item.anuncio }}{% endif %}
+    {% if item.id %} · Vídeo nº {{ item.id }}{% endif %}
+    {% if item.criativo %} · Criativo nº {{ item.criativo }}{% endif %}
+  </li>
+{% endfor %}
+</ol>

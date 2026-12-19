@@ -26,13 +26,14 @@
   {% include 'marca.html' %}
   <span class="selo">✓ Envio concluído</span>
   <h1>Anúncio enviado com sucesso!</h1>
-  <p><strong>{{ titulo }}</strong></p>
+  {% if relatorio|length > 1 %}<strong>{{ relatorio|length }} vídeos no mesmo conjunto</strong>{% endif %}
+  {% include "relatorio.html" %}
   {% if pausado %}
-    <p>Seu anúncio foi salvo pausado. Ative quando quiser em {{ 'Meus Anúncios' if g.cliente else 'Meta Ads' }}.</p>
+    <p>{% if relatorio|length == 1 %}Seu anúncio foi salvo pausado.{% else %}Os anúncios foram salvos em pausa.{% endif %} Ative quando quiser em {{ 'Meus Anúncios' if g.cliente else 'Meta Ads' }}.</p>
   {% elif bloqueado %}
-    <p>O anúncio foi enviado, mas a entrega está pausada. {{ 'Clique em Ativar em Meus Anúncios.' if g.cliente else 'Confira a ativação na Meta.' }}</p>
+    <p>A entrega está pausada. {{ 'Clique em Ativar em Meus Anúncios.' if g.cliente else 'Confira a ativação na Meta.' }}</p>
   {% else %}
-    <p>Seu anúncio foi enviado para análise da Meta. A entrega depende da aprovação e da programação.</p>
+    <p>Envio para análise da Meta concluído. A entrega depende da aprovação e da programação.</p>
   {% endif %}
   <nav>
     {% if g.cliente %}<a href="{{ url_for('meus_anuncios') }}">Ir para Meus Anúncios</a>
@@ -40,6 +41,7 @@
     <a href="{{ url_for('index') }}">Criar outro anúncio</a>
   </nav>
   <p class="verba">{{ detalhe }}</p>
+  {% include "orientacao.html" %}
   <details>
     <summary>Ver detalhes técnicos</summary>
     <p>{{ mensagem }}</p>

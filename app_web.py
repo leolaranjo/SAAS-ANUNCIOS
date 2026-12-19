@@ -1,4 +1,6 @@
 import json
+import campanhas as regras
+from itsdangerous import URLSafeTimedSerializer, BadData
 from contextlib import contextmanager
 from threading import Lock
 from decimal import Decimal, InvalidOperation
@@ -7,7 +9,7 @@ import secrets
 from hmac import compare_digest
 from banco_dados import conectar, criar_tabelas
 from meta_cliente import detalhes_graph, link_pagamento, traduzir_erro_meta
-from meus_anuncios import consultar_anuncios, mudar_status, FalhaAnuncio
+from meus_anuncios import consultar_anuncios, mudar_status, FalhaAnuncio, ConfirmarAtivacao
 from functools import wraps
 import os
 import re
@@ -432,6 +434,7 @@ HTML_TEMPLATE = """
           <div>
             <h2>{{ 'Criação do anúncio incompleta' if etapas else 'Não foi possível criar o anúncio' }}</h2>
             <p>{{ mensagem }}</p>
+            {% if relatorio %}{% include "relatorio.html" %}{% endif %}
             {% if detalhes_meta %}
               <details><summary>Ver detalhes técnicos</summary>
                 <pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ detalhes_meta }}</pre>
@@ -475,8 +478,15 @@ HTML_TEMPLATE = """
               </div>
             </fieldset>
 
+            <fieldset class="audience" id="poder">
+              <legend>Poder de compra</legend>
+              {% for chave, nome in (("baixo","Baixo"),("medio","Médio"),("alto","Alto")) %}
+                <label style="display:block;padding:8px 0"><input type="checkbox" name="poder" value="{{ chave }}" {% if chave in form.poder %}checked{% endif %}> {{ nome }} poder de compra</label>
+              {% endfor %}
+              <small>As opções separam campanhas e orçamentos para a Meta aprender com cada perfil. A região no mapa e o que você fala no início do vídeo ajudam a atrair o público certo.</small>
+            </fieldset>
             {% include "locais.html" %}
-            <small>Se aproveitarmos um grupo de anúncios existente, ele manterá a segmentação, o prazo e o orçamento atuais. O valor diário pode ser compartilhado entre anúncios.</small>
+            <small>Se aproveitarmos um grupo de anúncios existente, ele manterá a segmentação e o prazo atuais. Mudanças de orçamento exigem confirmação. O valor diário pode ser compartilhado entre anúncios.</small>
 
             <div class="pair">
               <div class="field">
@@ -509,18 +519,21 @@ HTML_TEMPLATE = """
             </section>
 
             <section class="page-panel" aria-labelledby="media-title">
-              <h2 id="media-title">Criativo do anúncio</h2>
+              <h2 id="media-title">Vídeos do anúncio</h2>
+              <small>Recomendado: envie de 2 a 4 vídeos diferentes (varie o gancho ou o ângulo — não repita o mesmo vídeo) para a Meta testar juntos no mesmo período e priorizar o que gera mensagens mais baratas.</small>
+              <div id="videos" style="display:grid;gap:12px;min-width:0">
+              <div class="page-panel video-item">
+              <strong>Vídeo 1</strong>
               <div class="field">
-                <label for="criativo_arquivo">Criativo (Imagem ou Vídeo)</label>
-                <input id="criativo_arquivo" type="file" name="criativo_arquivo" accept=".jpg,.jpeg,.png,.webp,.mp4,.mov" aria-describedby="media-help" required>
-                <p class="page-note" id="media-help">JPG, PNG, WEBP, MP4 ou MOV. Envio de até 100 MB no total. Selecione um arquivo para criar o anúncio.</p>
+                <label for="criativo_arquivo">Arquivo de vídeo</label>
+                <input id="criativo_arquivo" type="file" name="criativo_arquivo" accept=".mp4,.mov" aria-describedby="media-help" required>
+                <p class="page-note" id="media-help">MP4 ou MOV. Até 100 MB no total, incluindo a capa.</p>
               </div>
               <div class="field" id="video-cover" hidden>
                 <label for="capa_video">Capa do vídeo (opcional — se vazio, usa a miniatura automática da Meta)</label>
                 <input id="capa_video" type="file" name="capa_video" accept=".jpg,.jpeg,.png,.webp" disabled>
               </div>
               <figure class="media-preview" data-media-preview hidden>
-                <img alt="Prévia da imagem do anúncio" hidden>
                 <video controls muted playsinline preload="metadata" aria-label="Prévia do vídeo do anúncio" hidden></video>
                 <figcaption></figcaption>
                 <span class="ad-cta" data-cta-preview></span>
@@ -528,12 +541,16 @@ HTML_TEMPLATE = """
               <div class="field">
                 <label for="titulo_anuncio">Título do anúncio</label>
                 <button type="button" class="exemplo" id="exemplo">Usar texto de exemplo</button>
-                <input id="titulo_anuncio" name="titulo_anuncio" value="{{ form.titulo_anuncio }}">
+                <input id="titulo_anuncio" required name="titulo_anuncio" value="{{ form.titulo_anuncio }}">
               </div>
               <div class="field">
                 <label for="texto_principal">Texto principal</label>
-                <textarea id="texto_principal" name="texto_principal" rows="3">{{ form.texto_principal }}</textarea>
+                <textarea id="texto_principal" required name="texto_principal" rows="3">{{ form.texto_principal }}</textarea>
               </div>
+              <button type="button" class="exemplo remover" hidden>Remover vídeo</button>
+              </div>
+              </div>
+              <button type="button" class="exemplo" id="adicionar-video">+ Adicionar outro vídeo</button>
               <div class="objective-fields" data-objective="whatsapp"{% if objetivo_ativo != 'whatsapp' %} hidden{% endif %}>
                 <details class="advanced">
                   <summary>Configurações avançadas</summary>
@@ -611,8 +628,11 @@ HTML_TEMPLATE = """
               <div id="investimento-dia"></div>
               <div id="investimento-prazo"></div>
               <strong id="investimento-pausa" hidden>Gasto inicial: R$ 0 (será criado pausado para você ativar quando quiser)</strong>
-              <div><small>Estimativa para um novo conjunto. Se houver reutilização, valem o orçamento e a programação já definidos na Meta.</small></div>
+              <div><small>Estimativa para um novo conjunto. A programação de conjuntos reutilizados é mantida. Confira a verba antes de publicar.</small></div>
             </section>
+            {% include "orientacao.html" %}
+            <input type="hidden" name="confirmacao_verba" id="confirmacao-verba">
+            <div id="verificacao" role="alert" style="white-space:pre-line;color:#842536" hidden></div>
             <p id="andamento" role="status" class="page-note" hidden></p>
             <button class="submit" type="submit">
               <span class="spinner" aria-hidden="true"></span>
@@ -642,7 +662,6 @@ HTML_TEMPLATE = """
           </dl>
           <p>O pagamento dos anúncios é cobrado direto na sua conta da Meta (saldo ou cartão cadastrado lá).</p>
           <figure class="media-preview" data-media-preview hidden>
-            <img alt="Resumo da imagem do anúncio" hidden>
             <video controls muted playsinline preload="metadata" aria-label="Resumo do vídeo do anúncio" hidden></video>
             <figcaption></figcaption>
           </figure>
@@ -660,7 +679,7 @@ HTML_TEMPLATE = """
     const dailyBudget = form.elements.orcamento_diario;
     const days = form.elements.dias;
     const chips = form.querySelectorAll('.chip');
-    const creativeFile = form.elements.criativo_arquivo;
+    const creativeFile = document.getElementById('criativo_arquivo');
     const videoCover = form.elements.capa_video;
     const coverField = document.querySelector('#video-cover');
     const mediaPreviews = document.querySelectorAll('[data-media-preview]');
@@ -672,33 +691,28 @@ HTML_TEMPLATE = """
     function updateMediaPreview() {
       const file = creativeFile.files[0];
       const isVideo = Boolean(file && videoExtension.test(file.name));
-      const isImage = Boolean(file && imageExtension.test(file.name));
       const cover = isVideo ? videoCover.files[0] : null;
       const supportedCover = Boolean(cover && imageExtension.test(cover.name));
       coverField.hidden = !isVideo;
       videoCover.disabled = !isVideo;
       const tooLarge = (file?.size || 0) + (cover?.size || 0) >= 100 * 1024 * 1024;
       creativeFile.setCustomValidity(
-        file && !isImage && !isVideo ? 'Selecione JPG, JPEG, PNG, WEBP, MP4 ou MOV.' :
+        file && !isVideo ? 'Selecione um vídeo MP4 ou MOV.' :
         tooLarge ? 'O envio deve ter até 100 MB no total.' : ''
       );
       videoCover.setCustomValidity(cover && !supportedCover ? 'Selecione uma imagem JPG, JPEG, PNG ou WEBP.' : '');
       for (const name of ['titulo_anuncio', 'texto_principal']) {
-        form.elements[name].required = Boolean(file);
+        document.getElementById(name).required = true;
       }
 
       if (mediaUrl) URL.revokeObjectURL(mediaUrl);
       if (coverUrl) URL.revokeObjectURL(coverUrl);
-      mediaUrl = isImage || isVideo ? URL.createObjectURL(file) : '';
+      mediaUrl = isVideo ? URL.createObjectURL(file) : '';
       coverUrl = supportedCover ? URL.createObjectURL(cover) : '';
       for (const preview of mediaPreviews) {
-        const image = preview.querySelector('img');
         const video = preview.querySelector('video');
         preview.hidden = !mediaUrl;
-        image.hidden = !isImage;
         video.hidden = !isVideo;
-        if (isImage) image.src = mediaUrl;
-        else image.removeAttribute('src');
         if (isVideo) video.src = mediaUrl;
         else video.removeAttribute('src');
         if (coverUrl) video.poster = coverUrl;
@@ -903,8 +917,8 @@ HTML_TEMPLATE = """
       venda_digital: ['Descubra o que você vai aprender', 'Conheça o conteúdo, veja como funciona e escolha se este produto é para você.']
     };
     document.querySelector('#exemplo').onclick = () => {
-      const titulo = form.elements.titulo_anuncio;
-      const texto = form.elements.texto_principal;
+      const titulo = document.getElementById('titulo_anuncio');
+      const texto = document.getElementById('texto_principal');
       const [t, p] = exemplos[form.elements.objetivo.value];
       if (titulo.value.trim() && texto.value.trim()) {
         if (!confirm('Substituir o título e o texto que você escreveu pelo exemplo?')) return;
@@ -929,7 +943,7 @@ HTML_TEMPLATE = """
     const dailyPreview = document.querySelector('#daily-preview');
     const datePreview = document.querySelector('#date-preview');
     const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
-    const date = new Intl.DateTimeFormat('pt-BR');
+    const date = new Intl.DateTimeFormat('pt-BR', {timeZone:'America/Sao_Paulo'});
 
     function updatePreview() {
       updateObjective();
@@ -975,28 +989,7 @@ HTML_TEMPLATE = """
     for (const group of form.querySelectorAll('.chips')) group.hidden = false;
     form.addEventListener('input', updatePreview);
     form.addEventListener('change', updatePreview);
-    form.addEventListener('submit', (event) => {
-      if (submit.disabled) {
-        event.preventDefault();
-        return;
-      }
-      if (publicationStatus.value === 'ACTIVE' && !window.confirm(
-        'Publicar o anúncio ativo? Orçamento informado: ' + dailyPreview.textContent +
-        '. Prazo para um novo grupo: ' + datePreview.textContent +
-        '. Estruturas reutilizadas mantêm o orçamento e a programação existentes. A veiculação poderá gerar gastos.'
-      )) {
-        event.preventDefault();
-        return;
-      }
-      const andamento = document.querySelector('#andamento');
-      andamento.hidden = false;
-      andamento.textContent = videoExtension.test(creativeFile.files[0]?.name || '')
-        ? 'Enviando seu vídeo para a Meta... Isso pode levar alguns segundos, não feche esta página.'
-        : 'Enviando seu anúncio para a Meta. Não feche esta página.';
-      submit.disabled = true;
-      submitLabel.textContent = 'Criando anúncio na Meta...';
-      form.setAttribute('aria-busy', 'true');
-    });
+    {% include "lote.js" %}
     window.addEventListener('pageshow', () => {
       document.querySelector('#andamento').hidden = true;
       submit.disabled = false;
@@ -1263,7 +1256,7 @@ iniciar_banco()
 def status_cliente(cliente):
     if cliente["ativo"] != 1:
         return "Bloqueado"
-    if cliente["expira_em"] and cliente["expira_em"] < date.today().isoformat():
+    if cliente["expira_em"] and cliente["expira_em"] < datetime.now(regras.BRASILIA).date().isoformat():
         return "Expirado"
     return "Ativo"
 
@@ -1278,7 +1271,7 @@ def consultar_acesso(codigo, registrar=False):
             return None, "Seu acesso está bloqueado." if status == "Bloqueado" else "Seu acesso expirou."
         if registrar:
             db.execute("UPDATE clientes SET ultimo_acesso=? WHERE id=?",
-                       (datetime.now().isoformat(" ", "seconds"), cliente["id"]))
+                       (datetime.now(regras.BRASILIA).replace(tzinfo=None).isoformat(" ", "seconds"), cliente["id"]))
         return cliente, None
 
 
@@ -1309,7 +1302,10 @@ def evitar_cache(resposta):
 
 @app.template_filter("data_br")
 def data_br(valor):
-    return datetime.fromisoformat(valor).strftime("%d/%m/%Y" if len(valor) == 10 else "%d/%m/%Y %H:%M")
+    data = datetime.fromisoformat(valor)
+    if len(valor) == 10:
+        return data.strftime("%d/%m/%Y")
+    return regras.horario(data if data.tzinfo else data.replace(tzinfo=regras.BRASILIA))
 
 
 def tela(modo, **dados):
@@ -1352,7 +1348,7 @@ def logout():
 
 def alterar_acesso(db):
     acao = request.form.get("acao")
-    hoje = date.today()
+    hoje = datetime.now(regras.BRASILIA).date()
     if acao in ("gerar", "salvar_conta"):
         pagina = request.form.get("meta_page_id", "").strip()
         perfil = request.form.get("instagram_perfil", "").strip()
@@ -1393,7 +1389,7 @@ def alterar_acesso(db):
             inserido = db.execute("""INSERT INTO clientes
                 (nome,whatsapp,codigo,expira_em,criado_em,meta_ad_account_id,meta_page_id,instagram_perfil)
                 VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(codigo) DO NOTHING""",
-                (nome, whatsapp or None, codigo, fim, datetime.now().isoformat(" ", "seconds"),
+                (nome, whatsapp or None, codigo, fim, datetime.now(regras.BRASILIA).replace(tzinfo=None).isoformat(" ", "seconds"),
                  conta or None, pagina or None, perfil or None))
             if inserido.rowcount:
                 return f"Acesso gerado para {nome} · {codigo}"
@@ -1538,12 +1534,16 @@ def api_meus_anuncios():
             cursor = request.args.get("cursor", "")
             if periodo not in ("today", "last_7d", "last_30d") or len(cursor) > 4096:
                 return jsonify(erro="Período ou página inválida."), 400
-            return jsonify(consultar_anuncios(conta, token, periodo, cursor))
+            return jsonify(consultar_anuncios(conta, token, periodo, cursor, banco=banco))
         anuncio = request.form.get("id", "")
         status = request.form.get("status", "")
         if not re.fullmatch(r"[0-9]{1,30}", anuncio) or status not in ("ACTIVE", "PAUSED"):
             return jsonify(erro="Anúncio ou status inválido."), 400
-        return jsonify(mudar_status(conta, token, anuncio, status))
+        return jsonify(mudar_status(conta, token, anuncio, status, banco=banco,
+                                     confirmacao=request.form.get("confirmacao", ""),
+                                     conjunto=request.form.get("alvo") == "conjunto"))
+    except ConfirmarAtivacao as erro:
+        return jsonify(erro=str(erro), confirmar=erro.chave), 409
     except FalhaAnuncio as erro:
         return jsonify(erro=str(erro), detalhes=ocultar_credenciais(erro.detalhes, token)), erro.codigo
 
@@ -1726,10 +1726,10 @@ class UploadMultipart:
 
 def validar_criativo(arquivo, capa, form):
     if not arquivo:
-        raise ValueError("Selecione uma imagem ou um vídeo para criar o anúncio. Nenhum objeto foi enviado à Meta.")
+        raise ValueError("Selecione um vídeo para criar o anúncio. Nenhum objeto foi enviado à Meta.")
     extensao = PurePath(arquivo.filename).suffix.lower()
-    if extensao not in FORMATOS_IMAGEM and extensao not in FORMATOS_VIDEO:
-        raise ValueError("Selecione um criativo JPG, JPEG, PNG, WEBP, MP4 ou MOV.")
+    if extensao not in FORMATOS_VIDEO:
+        raise ValueError("Selecione um vídeo MP4 ou MOV.")
     if capa and (extensao not in FORMATOS_VIDEO or PurePath(capa.filename).suffix.lower() not in FORMATOS_IMAGEM):
         raise ValueError("A capa deve ser uma imagem JPG, JPEG, PNG ou WEBP e acompanhar um vídeo.")
     if not form["titulo_anuncio"] or not form["texto_principal"]:
@@ -1741,6 +1741,45 @@ def validar_criativo(arquivo, capa, form):
             if not amostra:
                 raise ValueError("O arquivo de mídia ou capa está vazio.")
     return extensao
+
+
+def validar_lote(arquivos, campos, form):
+    videos = arquivos.getlist("criativo_arquivo")
+    titulos, textos = campos.getlist("titulo_anuncio"), campos.getlist("texto_principal")
+    if not 1 <= len(videos) <= 4 or not len(videos) == len(titulos) == len(textos):
+        raise ValueError("Envie de 1 a 4 vídeos, cada um com título e texto principal.")
+    if set(arquivos) - {"criativo_arquivo", "capa_video"} or len(arquivos.getlist("capa_video")) > 1:
+        raise ValueError("Envie apenas os vídeos e a capa opcional do primeiro.")
+    lote = []
+    total = 0
+    for i, arquivo in enumerate(videos):
+        capa = arquivos.get("capa_video") if i == 0 else None
+        dados = dict(form, titulo_anuncio=titulos[i].strip(), texto_principal=textos[i].strip())
+        extensao = validar_criativo(arquivo, capa, dados)
+        for midia in (arquivo, capa):
+            if midia:
+                total += midia.stream.seek(0, os.SEEK_END)
+                midia.stream.seek(0)
+        if total >= app.config["MAX_CONTENT_LENGTH"]:
+            raise ValueError("O lote e a capa devem somar menos de 100 MB.")
+        lote.append((arquivo, capa, extensao, dados))
+    return lote
+
+
+def publicar_video(conta, token, pagina, item, destino, grupo, status, linha):
+    arquivo, capa, extensao, dados = item
+    linha["etapa"] = "Upload"
+    spec = montar_criativo(conta, token, pagina, arquivo, capa, extensao, dados, destino, linha)
+    linha["etapa"] = "Criativo"
+    linha["criativo"] = criar_objeto_meta(conta, "adcreatives", token, "Criativo", {
+        "name": linha["titulo"], "object_story_spec": spec,
+    })
+    linha["etapa"] = "Anúncio"
+    linha["anuncio"] = criar_objeto_meta(conta, "ads", token, "Anúncio", {
+        "name": linha["titulo"], "adset_id": grupo,
+        "creative": {"creative_id": linha["criativo"]}, "status": status,
+    })
+    linha["estado"] = "Criado pausado" if status == "PAUSED" else "Enviado para análise"
 
 
 def ocultar_credenciais(valor, token):
@@ -1954,20 +1993,16 @@ def configurar_objetivo(form, page_id, token, *, avisos):
         try:
             pagina = consultar_objeto_meta(
                 requests.get, page_id, token, "Validação do WhatsApp da Página",
-                params={"fields": "id,name,whatsapp_number"},
+                params={"fields": "id,name,whatsapp_number"}, registrar=False,
             )
         except ErroMeta as erro:
-            bloqueios = {"102", "190", "368", "5258005"}
-            if (erro.codigo in bloqueios or erro.subcodigo in bloqueios
-                    or erro.http_status == 401 or (erro.http_status == 403 and erro.codigo != "100")):
+            if (erro.codigo in {"102", "190", "368", "5258005"} or erro.http_status == 401
+                    or erro.subcodigo in {"368", "5258005"}):
                 raise
-            if erro.codigo == "100":
-                avisos.append(
-                    "Pré-checagem do WhatsApp ignorada (erro 100). Verifique a permissão "
-                    "pages_read_engagement ou Page Public Content Access. Prosseguindo com a criação."
-                )
+            if erro.codigo in {"100", "10", "200", "294"} or erro.http_status == 403:
+                app.logger.info("Pré-checagem de leitura do WhatsApp indisponível. Criação mantida.")
             else:
-                avisos.append(f"Pré-checagem do WhatsApp inconclusiva. Prosseguindo com a criação. {erro}")
+                raise
         else:
             if not str(pagina.get("whatsapp_number") or "").strip():
                 raise ErroMeta(
@@ -2095,18 +2130,19 @@ def nome_para_resumo(item):
     return " | ".join(filter(None, partes)) or str(item["id"])
 
 
-def campanha_objetivo(conta, token, objetivo):
+def campanha_objetivo(conta, token, objetivo, nome):
     candidatas = []
     for item in paginas_meta(f"{conta}/campaigns", token,
                              "id,account_id,name,objective,status,daily_budget,lifetime_budget",
                              "Busca de campanhas"):
-        if item.get("status") in ("ARCHIVED", "DELETED"):
+        if item.get("name") != nome or item.get("status") in ("ARCHIVED", "DELETED"):
             continue
         if not item.get("objective") or not item.get("status") or not item.get("id"):
             raise ErroMeta("A Meta não confirmou o objetivo ou status de uma campanha.")
-        if str(item["account_id"]) != conta[4:]:
+        if str(item.get("account_id")) != conta[4:]:
             raise ErroMeta("A conta da campanha não foi confirmada.")
-        if item["objective"] == objetivo and item["status"] in ("ACTIVE", "PAUSED"):
+        if (item["objective"] == objetivo and item["status"] in ("ACTIVE", "PAUSED")
+                and regras.propria(banco, conta, item)):
             candidatas.append(item)
     return min(candidatas, key=lambda c: (c["status"] != "ACTIVE", int(c["id"])), default=None)
 
@@ -2118,22 +2154,8 @@ def mesma_area(targeting, publico):
     return not targeting.get("excluded_geo_locations") and areas_iguais(geo, publico["geo_locations"])
 
 
-LIMITE_ATIVOS = 5
-
-
-def ativos_conjunto(conjunto_id, token):
-    ativos = set()
-    for anuncio in paginas_meta(f"{conjunto_id}/ads", token, "id,adset_id,status",
-                                "Contagem dos anúncios ativos"):
-        if not anuncio.get("status") or not anuncio.get("id") or str(anuncio.get("adset_id")) != conjunto_id:
-            raise ErroMeta("Não foi possível verificar os anúncios do conjunto.")
-        if anuncio["status"] == "ACTIVE":
-            ativos.add(anuncio["id"])
-    return len(ativos)
-
-
 def resumo_verba(campanha, grupo):
-    for origem, dados in (("do conjunto", grupo), ("compartilhado da campanha", campanha)):
+    for origem, dados in (("compartilhado da campanha", campanha), ("do conjunto", grupo)):
         if not dados:
             continue
         diario = int(dados.get("daily_budget") or 0)
@@ -2160,11 +2182,69 @@ def grupo_disponivel(campanha_id, token, publico):
             sufixo = re.search(r"Grupo (\d+)$", item.get("name", ""), re.I)
             if sufixo:
                 numero = max(numero, int(sufixo[1]))
-    contagens = {chave: ativos_conjunto(chave, token) for chave in grupos}
-    for chave in sorted(grupos, key=lambda k: (grupos[k]["status"] != "ACTIVE", int(k))):
-        if contagens[chave] < LIMITE_ATIVOS:
-            return grupos[chave], None
-    return None, max(numero, len(grupos)) + 1
+    escolhido = min(grupos.values(), key=lambda item: (item["status"] != "ACTIVE", int(item["id"])), default=None)
+    return escolhido, max(numero, len(grupos)) + 1
+
+
+def planejar(conta, token, form, publico, novo):
+    nome = regras.nome_campanha(form)
+    campanha = campanha_objetivo(conta, token, regras.objetivo_meta(form), nome)
+    grupo, numero = grupo_disponivel(str(campanha["id"]), token, publico) if campanha else (None, 1)
+    cbo = not campanha or bool(int(campanha.get("daily_budget") or 0) or int(campanha.get("lifetime_budget") or 0))
+    alvo = campanha if cbo else grupo
+    nivel = "campanha" if cbo else "conjunto"
+    atual = int(alvo.get("daily_budget") or 0) if alvo else 0
+    if alvo and int(alvo.get("lifetime_budget") or 0):
+        raise ErroMeta("A estrutura usa orçamento total. Confira a programação na Meta antes de publicar.")
+    resumo = dict(nome=nome, campanha=campanha and campanha["status"], conjunto=grupo and grupo["status"],
+                  nivel=nivel, atual=atual or None, novo=novo, alteracao=bool(atual and atual != novo))
+    if resumo["alteracao"]:
+        resumo["grande"] = novo >= atual * 2 or novo * 2 <= atual
+        resumo["escopo"] = [str(g.cliente["id"]) if g.get("cliente") else "admin", conta, nome,
+                            regras.objetivo_meta(form), nivel, str(alvo["id"]), atual, novo]
+    return campanha, grupo, numero, resumo
+
+
+def assinatura_verba():
+    return URLSafeTimedSerializer(app.secret_key, salt="verba-filareto")
+
+
+@app.post("/api/pre-checagem")
+@protegido
+def pre_checagem():
+    if not g.get("cliente"):
+        return jsonify(erro="Entre com seu acesso de cliente."), 403
+    conta, token = conta_publicacao()
+    if not conta or not token:
+        return jsonify(erro="Configure a conta de anúncios antes de publicar."), 409
+    try:
+        form = ler_formulario(request.form)
+        validar_objetivo(form)
+        _, publico, _ = validar_locais(request.form)
+        _, _, _, resumo = planejar(conta, token, form, publico, regras.centavos(form["orcamento_diario"]))
+        if resumo["alteracao"]:
+            resumo["confirmacao"] = assinatura_verba().dumps(resumo.pop("escopo"))
+        return jsonify(resumo)
+    except ValueError as erro:
+        return jsonify(erro=str(erro)), 400
+    except ErroMeta as erro:
+        mensagem = traduzir_erro_meta(str(erro), erro.codigo, erro.subcodigo, erro.http_status) if erro.http_status else str(erro)
+        return jsonify(erro=mensagem, detalhes=ocultar_credenciais(str(erro), token)), 502
+
+
+def atualizar_verba(plano, alvo, token):
+    try:
+        confirmado = assinatura_verba().loads(request.form.get("confirmacao_verba", ""), max_age=600)
+    except BadData:
+        confirmado = None
+    if confirmado != plano["escopo"]:
+        raise ErroMeta(f"Confirme a mudança de {regras.reais(plano['atual'])} para "
+                       f"{regras.reais(plano['novo'])} antes de publicar. Confira novamente a verba atual.")
+    resposta = consultar_objeto_meta(requests.post, str(alvo["id"]), token, "Orçamento diário",
+                                    data={"daily_budget": plano["novo"]})
+    if resposta.get("success") is not True:
+        raise ErroMeta("A Meta não confirmou o novo orçamento. Confira o valor antes de reenviar.")
+    alvo["daily_budget"] = plano["novo"]
 
 
 _trava_local = Lock()
@@ -2217,6 +2297,7 @@ def ler_formulario(campos):
         "eventos": EVENTOS,
         "cta": campos.get("cta", "SHOP_NOW").strip(),
         "opcoes_cta": OPCOES_CTA,
+        "poder": campos.getlist("poder"),
         "localizacoes": [],
         "orcamento_diario": campos.get("orcamento_diario", ""),
         "dias": campos.get("dias", ""),
@@ -2238,6 +2319,17 @@ def envio_grande(_erro):
 @app.route("/", methods=["GET", "POST"])
 @protegido
 def index():
+    # Werkzeug mantém arquivos grandes em temporários. Feche mesmo em retornos antecipados.
+    try:
+        return criar_anuncio()
+    finally:
+        for _, arquivo in request.__dict__.get("files", MultiDict()).items(multi=True):
+            arquivo.close()
+
+
+def criar_anuncio():
+    relatorio = []
+    alteracao = ""
     detalhes_meta = None
     mensagem = None
     is_erro = False
@@ -2247,6 +2339,7 @@ def index():
         status_publicacao = form_data["status_publicacao"]
         try:
             form_data["localizacoes"], publico, local = validar_locais(request.form)
+            regras.combinacao(form_data["poder"])
             validar_objetivo(form_data)
         except ValueError as erro:
             return render_template_string(
@@ -2254,12 +2347,7 @@ def index():
             )
 
         try:
-            valor = form_data["orcamento_diario"].strip().replace(",", ".")
-            if not re.fullmatch(r"[0-9]{1,15}(?:\.[0-9]{1,2})?", valor):
-                raise ValueError
-            centavos_dia = int(Decimal(valor) * 100)
-            if centavos_dia < 100:
-                raise ValueError
+            centavos_dia = regras.centavos(form_data["orcamento_diario"])
             prazo = None
             dias = form_data["dias"].strip()
             if dias:
@@ -2286,10 +2374,8 @@ def index():
             )
 
         etapas = {nome: {"status": "Não executada", "id": ""} for nome in ETAPAS_META}
-        arquivo = request.files.get("criativo_arquivo") or request.files.get("criativo_imagem")
-        capa = request.files.get("capa_video")
         try:
-            extensao = validar_criativo(arquivo, capa, form_data)
+            lote = validar_lote(request.files, request.form, form_data)
         except ValueError as erro:
             return render_template_string(
                 HTML_TEMPLATE, mensagem=str(erro), is_erro=True, form=form_data, etapas=etapas,
@@ -2327,35 +2413,37 @@ def index():
                 publico["publisher_platforms"] = ["instagram"]
             with reservar_publicacao(account_id, objetivo_meta):
                 etapa_atual = "Campanha"
-                campanha = campanha_objetivo(account_id, token, objetivo_meta)
+                campanha, grupo, numero, plano = planejar(account_id, token, form_data, publico, centavos_dia)
+                nome_camp = plano["nome"]
+                orcamento_campanha = plano["nivel"] == "campanha"
                 if campanha:
                     campanha_id = str(campanha["id"])
-                    nome_camp = nome_para_resumo(campanha)
                     etapas["Campanha"].update(id=campanha_id, status=f"Reutilizada ({campanha['status']})")
-                    orcamento_campanha = any(int(campanha.get(k) or 0) > 0
-                                             for k in ("daily_budget", "lifetime_budget"))
+                    if plano["alteracao"]:
+                        atualizar_verba(plano, campanha if orcamento_campanha else grupo, token)
+                        alteracao = (f"Orçamento atualizado de {regras.reais(plano['atual'])} "
+                                     f"para {regras.reais(centavos_dia)}.")
                 else:
-                    nome_camp = f"Filareto Ads | {objetivo_meta}"
                     campanha_id = criar_objeto_meta(account_id, "campaigns", token, etapa_atual, {
-                        "name": f"ADV+ | {objetivo_meta}", "objective": objetivo_meta, "status": "ACTIVE",
+                        "name": nome_camp, "objective": objetivo_meta, "status": "ACTIVE",
                         "special_ad_categories": [], "daily_budget": centavos_dia,
                         "bid_strategy": "LOWEST_COST_WITHOUT_CAP",
                     })
                     etapas["Campanha"].update(id=campanha_id, status="Criada (ACTIVE)")
-                    orcamento_campanha = True
+                    regras.registrar(banco, account_id, campanha_id, nome_camp, objetivo_meta)
 
                 etapa_atual = "Conjunto"
-                grupo, numero = grupo_disponivel(campanha_id, token, publico)
                 if grupo:
                     grupo_id = str(grupo["id"])
                     nome_grupo = nome_para_resumo(grupo)
                     etapas["Conjunto"].update(id=grupo_id, status=f"Reutilizado ({grupo['status']})")
-                    detalhe = (f"Anúncio incluído no conjunto existente de {local}. "
+                    detalhe = (f"Publicação no conjunto existente de {local}. "
                                f"{resumo_verba(campanha, grupo)} A programação foi mantida.")
                     if grupo.get("end_time"):
-                        detalhe += f"\nTérmino configurado na Meta: {grupo['end_time']}"
+                        detalhe += f"\nTérmino do conjunto: {regras.horario(grupo['end_time'])}"
                 else:
                     nome_grupo = f"{local} | Grupo {numero}"
+                    publico.update(age_min=18, targeting_automation={"advantage_audience": 1})
                     dados_grupo = {
                         "name": nome_grupo, "campaign_id": campanha_id, "billing_event": "IMPRESSIONS",
                         "targeting": publico, **conjunto, "status": "ACTIVE",
@@ -2364,7 +2452,7 @@ def index():
                     if prazo:
                         fim_utc = datetime.now(timezone.utc).replace(microsecond=0) + prazo
                         dados_grupo["end_time"] = fim_utc.strftime("%Y-%m-%dT%H:%M:%S%z")
-                        termino = fim_utc.strftime("%d/%m/%Y às %H:%M UTC")
+                        termino = regras.horario(fim_utc)
                     if not orcamento_campanha:
                         dados_grupo.update(daily_budget=centavos_dia, bid_strategy="LOWEST_COST_WITHOUT_CAP")
                     grupo_id = criar_objeto_meta(account_id, "adsets", token, etapa_atual, dados_grupo)
@@ -2376,37 +2464,39 @@ def index():
                         verba = f"Orçamento diário {origem}: R$ {centavos_dia // 100},{centavos_dia % 100:02d}/dia."
                     detalhe = f"{verba}\nTérmino do conjunto: {termino}"
 
-                etapa_atual = "Upload"
-                spec = montar_criativo(
-                    account_id, token, page_id, arquivo, capa, extensao, form_data, destino, etapas[etapa_atual],
-                )
-                etapas[etapa_atual]["status"] = "Concluída"
-
-                etapa_atual = "Criativo"
-                etapas[etapa_atual]["id"] = criar_objeto_meta(account_id, "adcreatives", token, etapa_atual, {
-                    "name": titulo,
-                    "object_story_spec": spec,
-                })
-                etapas[etapa_atual]["status"] = "Concluída"
-
-                etapa_atual = "Anúncio"
-                etapas[etapa_atual]["id"] = criar_objeto_meta(account_id, "ads", token, etapa_atual, {
-                    "name": titulo,
-                    "adset_id": etapas["Conjunto"]["id"],
-                    "creative": {"creative_id": etapas["Criativo"]["id"]},
-                    "status": status_publicacao,
-                })
-                etapas[etapa_atual]["status"] = f"Concluída ({status_publicacao})"
                 bloqueado = any(pai and pai["status"] == "PAUSED" for pai in (grupo, campanha))
+                if alteracao:
+                    detalhe = alteracao + "\n" + detalhe.replace(" mantido:", ":")
+                for pai, rotulo in ((campanha, "Campanha pausada"), (grupo, "Conjunto pausado")):
+                    if pai and pai["status"] == "PAUSED":
+                        detalhe += "\n" + rotulo + "."
+                relatorio = [dict(titulo=item[3]["titulo_anuncio"], estado="Não enviado") for item in lote]
+                for item, linha in zip(lote, relatorio):
+                    for etapa in ("Upload", "Criativo", "Anúncio"):
+                        etapas[etapa].update(id="", status="Não executada")
+                    try:
+                        publicar_video(account_id, token, page_id, item, destino, grupo_id, status_publicacao, linha)
+                    finally:
+                        etapa_atual = linha["etapa"]
+                        for chave, etapa in (("id", "Upload"), ("criativo", "Criativo"), ("anuncio", "Anúncio")):
+                            if linha.get(chave):
+                                etapas[etapa].update(id=linha[chave], status="Concluída")
+                        # O upload é síncrono. Libere o temporário antes de iniciar o próximo.
+                        item[0].close()
+                        if item[1]:
+                            item[1].close()
+                if not grupo and (bloqueado or status_publicacao == "PAUSED"):
+                    with banco() as db:
+                        regras.acompanhar(db, account_id, {"id": grupo_id}, False)
                 if bloqueado:
                     instrucao = ("Abra Meus Anúncios e clique em Ativar." if g.get("cliente")
                                  else "Confira a ativação na Meta.")
                     avisos.append("A entrega está bloqueada por uma campanha ou conjunto reutilizado "
                                   f"que está em pausa. {instrucao}")
 
-            formato = "Vídeo" if extensao in FORMATOS_VIDEO else "Imagem"
+            formato = f"{len(lote)} vídeo(s)"
             mensagem = (
-                f"Anúncio criado em {status_publicacao} para {g.nome}!\n"
+                f"Envio concluído em {status_publicacao} para {g.nome}!\n"
                 f"Objetivo: {rotulo_objetivo}\nCampanha: {nome_camp}\nConjunto: {nome_grupo}\n"
                 f"Criativo: {formato}\n{detalhe}"
             )
@@ -2419,7 +2509,12 @@ def index():
                 detalhes_meta = str(erro)
                 mensagem = traduzir_erro_meta(detalhes_meta.split(": erro da Meta.")[-1],
                                               erro.codigo, erro.subcodigo, erro.http_status)
-            if etapas["Campanha"]["id"] and not etapas["Anúncio"]["id"]:
+            if relatorio and not linha.get("anuncio"):
+                linha["estado"] = "Falha em " + linha["etapa"] + ". " + mensagem
+                mensagem = "Envio interrompido. Confira o relatório e reenvie apenas os vídeos pendentes."
+            if alteracao:
+                mensagem += "\n" + alteracao
+            if etapas["Campanha"]["id"]:
                 mensagem += "\nNenhuma estrutura foi excluída. Confira a Meta antes de reenviar."
         if avisos and is_erro:
             detalhes_meta = "\n".join(filter(None, [detalhes_meta, *avisos]))
@@ -2428,11 +2523,11 @@ def index():
         if not is_erro:
             return render_template("sucesso.html", estilos=ESTILOS_SAAS, etapas=etapas,
                                    mensagem=mensagem, detalhe=detalhe, bloqueado=bloqueado,
-                                   pausado=status_publicacao == "PAUSED", titulo=titulo)
+                                   pausado=status_publicacao == "PAUSED", titulo=titulo, relatorio=relatorio)
 
     return render_template_string(
         HTML_TEMPLATE, mensagem=mensagem, is_erro=is_erro, form=form_data, etapas=etapas,
-        detalhes_meta=detalhes_meta,
+        detalhes_meta=detalhes_meta, relatorio=relatorio,
     )
 
 

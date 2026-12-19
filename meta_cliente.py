@@ -31,6 +31,8 @@ def traduzir_erro_meta(mensagem, codigo=None, subcodigo=None, http_status=None):
         return "Vincule o número do WhatsApp à Página do Facebook e autorize seu uso em anúncios nas configurações da Página."
     if codigo in {"10", "200", "294"} or http_status == 403 or re.search("permission|permiss|access denied", texto):
         return "Sem permissão na Meta. Peça ao administrador acesso à conta de anúncios e à Página do Facebook para gerenciar anúncios."
+    if re.search("budget|orcamento|minimum spend", texto):
+        return "A Meta recusou o orçamento. Confira o valor mínimo diário na Meta e ajuste a verba."
     if http_status == 413 or re.search("image|video|media file|file size|file too large|imagem|arquivo|formato", texto):
         return "Confira o formato e o tamanho da imagem ou do vídeo. Tente uma imagem JPG ou PNG ou um vídeo MP4 menor."
     return "A Meta não concluiu a solicitação. Confira os dados e envie os detalhes técnicos ao suporte se o erro persistir."
