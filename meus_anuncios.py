@@ -4,11 +4,14 @@ import re
 
 import requests
 
+from meta_cliente import detalhes_graph, traduzir_erro_meta
+
 
 class FalhaAnuncio(Exception):
-    def __init__(self, mensagem, codigo=502):
+    def __init__(self, mensagem, codigo=502, detalhes=""):
         super().__init__(mensagem)
         self.codigo = codigo
+        self.detalhes = detalhes
 
 
 def _meta(recurso, token, *, params=None, dados=None):
@@ -25,13 +28,12 @@ def _meta(recurso, token, *, params=None, dados=None):
     if not isinstance(corpo, dict):
         raise FalhaAnuncio("Resposta inesperada da Meta.")
     if not resposta.ok or "error" in corpo:
-        erro = corpo.get("error")
-        codigo = erro.get("code") if isinstance(erro, dict) else None
-        if codigo == 190:
-            raise FalhaAnuncio("A conexão com a Meta expirou. Avise o produtor.")
-        if codigo in (10, 200, 294) or resposta.status_code == 403:
-            raise FalhaAnuncio("Sem permissão na Meta. Para alterar anúncios é necessário ads_management.", 403)
-        raise FalhaAnuncio("A Meta recusou a solicitação. Verifique o acesso à conta e atualize a lista.")
+        erro = corpo["error"] if isinstance(corpo.get("error"), dict) else {}
+        codigo = erro.get("code")
+        detalhes = detalhes_graph(erro, resposta.status_code)
+        mensagem = traduzir_erro_meta(detalhes, codigo, erro.get("error_subcode"), resposta.status_code)
+        proibido = codigo in (10, 200, 294) or resposta.status_code == 403
+        raise FalhaAnuncio(mensagem, 403 if proibido else 502, detalhes)
     return corpo
 
 
@@ -121,7 +123,7 @@ def mudar_status(conta, token, anuncio, status):
         except FalhaAnuncio as erro:
             if alterados:
                 raise FalhaAnuncio(f"Ativação parcial. Atualize a lista e confira a entrega. {erro}",
-                                   erro.codigo) from erro
+                                   erro.codigo, erro.detalhes) from erro
             raise
         alterados += 1
     return dict(status=status)

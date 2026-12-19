@@ -6,6 +6,7 @@ import logging
 import secrets
 from hmac import compare_digest
 from banco_dados import conectar, criar_tabelas
+from meta_cliente import detalhes_graph, link_pagamento, traduzir_erro_meta
 from meus_anuncios import consultar_anuncios, mudar_status, FalhaAnuncio
 from functools import wraps
 import os
@@ -436,6 +437,11 @@ HTML_TEMPLATE = """
           <div>
             <h2>{{ 'Criação do anúncio incompleta' if etapas else 'Não foi possível criar o anúncio' }}</h2>
             <p>{{ mensagem }}</p>
+            {% if detalhes_meta %}
+              <details><summary>Ver detalhes técnicos</summary>
+                <pre style="white-space:pre-wrap;overflow-wrap:anywhere">{{ detalhes_meta }}</pre>
+              </details>
+            {% endif %}
             {% if etapas %}
               <ol class="stage-list" aria-label="Etapas de criação na Meta">
                 {% for nome, etapa in etapas.items() %}
@@ -447,6 +453,7 @@ HTML_TEMPLATE = """
         </section>
       {% endif %}
 
+      {% if url_recarga %}<div style="padding:0 5%">{% include "recarga.html" %}</div>{% endif %}
       <div class="layout">
         <section aria-labelledby="details-title">
           <div class="section-title">
@@ -622,6 +629,13 @@ HTML_TEMPLATE = """
               <small id="aviso-publicacao">Sem prazo, um novo conjunto poderá continuar gerando gastos até a pausa. Ative apenas quando estiver pronto.</small>
             </div>
 
+            <section aria-live="polite" style="background:#f1f6ff;color:#182241;border:1px solid #ccdaf4;border-radius:14px;padding:16px;line-height:1.6">
+              <strong>Resumo do investimento</strong>
+              <div id="investimento-dia"></div>
+              <div id="investimento-prazo"></div>
+              <strong id="investimento-pausa" hidden>Gasto inicial: R$ 0 (será criado pausado para você ativar quando quiser)</strong>
+              <div><small>Estimativa para um novo conjunto. Se houver reutilização, valem o orçamento e a programação já definidos na Meta.</small></div>
+            </section>
             <p id="andamento" role="status" class="page-note" hidden></p>
             <button class="submit" type="submit">
               <span class="spinner" aria-hidden="true"></span>
@@ -784,6 +798,7 @@ HTML_TEMPLATE = """
       for (const preview of document.querySelectorAll('[data-cta-preview]')) preview.textContent = cta;
     }
 
+    {% include "erro_meta.js" %}
     async function findPixels(code) {
       pixelRequest?.abort();
       const controller = new AbortController();
@@ -802,6 +817,12 @@ HTML_TEMPLATE = """
         }
         const result = await response.json();
         if (pixelRequest !== controller || license.value.trim() !== code) return;
+        if (result.detalhes) {
+          pixelMode = 'manual';
+          mostrarErroMeta(pixelNote, result);
+          updateObjective();
+          return;
+        }
         if (!response.ok || !result.ok) throw new Error('Falha na busca de Pixels');
         const pixels = result.pixels;
         if (pixels.length === 1 && (!pixelId.value || pixelId.value === pixels[0].id)) {
@@ -855,6 +876,11 @@ HTML_TEMPLATE = """
         });
         if (response.status === 401) return window.location.replace('/login');
         const result = await response.json();
+        if (result.detalhes) {
+          pagePanel.hidden = pageRetry.hidden = false;
+          mostrarErroMeta(pageNote, result);
+          return;
+        }
         if (response.ok && result.ok) {
           if (result.default_page_id || result.pages.length === 1) {
             pageId.value = result.default_page_id || result.pages[0].id;
@@ -945,7 +971,20 @@ HTML_TEMPLATE = """
 
       const start = new Date();
       const end = new Date(start);
-      if (validDays) end.setDate(start.getDate() + duration);
+      if (validDays) end.setTime(start.getTime() + duration * 86400000);
+      const validAmount = dailyBudget.validity.valid && Number.isFinite(amount);
+      document.getElementById('investimento-dia').textContent = validAmount
+        ? 'Orçamento diário: ' + money.format(amount) : 'Informe um orçamento diário válido.';
+      let prazo = 'Prazo inválido';
+      if (validDays && Number.isFinite(end.getTime()) && end.getUTCFullYear() <= 9999) {
+        const total = Math.round(amount * 100) * duration / 100;
+        prazo = (validAmount ? 'Teto máximo estimado: ' + money.format(total) + '. ' : '') +
+          'O anúncio para sozinho em ' + date.format(end) + '.';
+      } else if (!days.value && !days.validity.badInput) {
+        prazo = 'Sem data de término, o anúncio roda continuamente até ser pausado em “Meus Anúncios”.';
+      }
+      document.getElementById('investimento-prazo').textContent = prazo;
+      document.getElementById('investimento-pausa').hidden = publicationStatus.value !== 'PAUSED';
       datePreview.textContent = validDays && Number.isFinite(end.getTime())
         ? 'Hoje (' + date.format(start) + ') a ' + date.format(end)
         : days.value || days.validity.badInput ? 'Prazo inválido' : 'Sem data de término';
@@ -1501,7 +1540,8 @@ def meus_anuncios():
     if not g.get("cliente"):
         return redirect(url_for("admin"))
     session.setdefault("csrf_anuncios", secrets.token_urlsafe(32))
-    return render_template("meus_anuncios.html", estilos=ESTILOS_SAAS)
+    return render_template("meus_anuncios.html", estilos=ESTILOS_SAAS,
+                           url_recarga=link_pagamento(conta_publicacao()[0]))
 
 
 @app.route("/api/meus-anuncios", methods=["GET", "POST"])
@@ -1535,7 +1575,7 @@ def api_meus_anuncios():
             return jsonify(erro="Anúncio ou status inválido."), 400
         return jsonify(mudar_status(conta, token, anuncio, status))
     except FalhaAnuncio as erro:
-        return jsonify(erro=str(erro)), erro.codigo
+        return jsonify(erro=str(erro), detalhes=ocultar_credenciais(erro.detalhes, token)), erro.codigo
 
 
 def listar_recursos_meta(recurso, token):
@@ -1548,6 +1588,13 @@ def listar_recursos_meta(recurso, token):
             resposta = requests.get(url, params=params, timeout=15)
             dados = resposta.json()
             if not resposta.ok or not isinstance(dados, dict) or "error" in dados:
+                erro = dados.get("error") if isinstance(dados, dict) else None
+                if isinstance(erro, dict):
+                    detalhes = ocultar_credenciais(detalhes_graph(erro, resposta.status_code), token)
+                    g.falha_recurso = dict(
+                        erro=traduzir_erro_meta(detalhes, erro.get("code"), erro.get("error_subcode"), resposta.status_code),
+                        detalhes=detalhes,
+                    )
                 return None
             itens = dados.get("data")
             if not isinstance(itens, list):
@@ -1593,6 +1640,13 @@ def conta_publicacao():
     return (conta, token) if re.fullmatch(r"act_[0-9]+", conta) else ("", "")
 
 
+@app.context_processor
+def recarga_cliente():
+    if request.endpoint == "index" and g.get("cliente"):
+        return {"url_recarga": link_pagamento(conta_publicacao()[0])}
+    return {}
+
+
 @app.post("/api/paginas")
 @protegido
 def api_paginas():
@@ -1607,6 +1661,7 @@ def api_paginas():
     paginas = consultar_paginas(account_id, token)
     if paginas is None:
         resultado["erro"] = "Não foi possível consultar as Páginas na Meta."
+        resultado.update(g.get("falha_recurso", {}))
         return jsonify(resultado), 502
 
     resultado.update(ok=True, pages=paginas)
@@ -1622,14 +1677,14 @@ def api_pixels():
 
     pixels = listar_recursos_meta(f"{conta}/adspixels", token)
     if pixels is None:
-        return jsonify(ok=False, pixels=[], erro="Não foi possível consultar os Pixels na Meta."), 502
+        return jsonify(ok=False, pixels=[], **g.get("falha_recurso", {"erro": "Não foi possível consultar os Pixels na Meta."})), 502
     return jsonify(ok=True, pixels=pixels, erro="")
 
 
 class ErroMeta(Exception):
     def __init__(self, mensagem, *, codigo=None, subcodigo=None, http_status=None):
         super().__init__(mensagem)
-        self.codigo = str(codigo)
+        self.codigo = str(codigo) if codigo is not None else None
         self.subcodigo = str(subcodigo)
         self.http_status = http_status
 
@@ -1740,11 +1795,9 @@ def consultar_objeto_meta(metodo, recurso, token, etapa, *, timeout=15, **kwargs
         raise ErroMeta(f"{etapa}: a Meta retornou uma resposta inválida.", http_status=resposta.status_code)
     erro = dados.get("error")
     if isinstance(erro, dict):
-        campos = ("message", "error_user_title", "error_user_msg", "code", "error_subcode")
-        detalhes = [f"error.{campo}: {ocultar_credenciais(str(erro[campo]), token)}"
-                    for campo in campos if erro.get(campo) is not None]
+        detalhes = ocultar_credenciais(detalhes_graph(erro, resposta.status_code), token)
         raise ErroMeta(
-            "\n".join([f"{etapa} (HTTP {resposta.status_code}): erro da Meta.", *detalhes]),
+            f"{etapa}: erro da Meta.\n{detalhes}",
             codigo=erro.get("code"), subcodigo=erro.get("error_subcode"), http_status=resposta.status_code,
         )
     if not 200 <= resposta.status_code < 300:
@@ -2171,6 +2224,7 @@ def envio_grande(_erro):
 @app.route("/", methods=["GET", "POST"])
 @protegido
 def index():
+    detalhes_meta = None
     mensagem = None
     is_erro = False
     etapas = {}
@@ -2236,7 +2290,8 @@ def index():
             elif not page_id or not any(p["id"] == page_id for p in paginas or []):
                 return render_template_string(
                     HTML_TEMPLATE,
-                    mensagem="Não conseguimos confirmar a Página da sua conta. Escolha uma das opções ou peça ao suporte para configurar sua Página.",
+                    detalhes_meta=g.get("falha_recurso", {}).get("detalhes"),
+                    mensagem=g.get("falha_recurso", {}).get("erro") or "Não conseguimos confirmar a Página da sua conta. Escolha uma das opções ou peça ao suporte para configurar sua Página.",
                     is_erro=True,
                     form=form_data,
                 )
@@ -2348,9 +2403,15 @@ def index():
             if etapa_atual:
                 etapas[etapa_atual]["status"] = "Falhou"
             mensagem = str(erro) if isinstance(erro, ErroMeta) else "Falha interna ao criar a campanha."
+            if isinstance(erro, ErroMeta) and (erro.http_status or erro.codigo is not None):
+                detalhes_meta = str(erro)
+                mensagem = traduzir_erro_meta(detalhes_meta.split(": erro da Meta.")[-1],
+                                              erro.codigo, erro.subcodigo, erro.http_status)
             if etapas["Campanha"]["id"] and not etapas["Anúncio"]["id"]:
                 mensagem += "\nNenhuma estrutura foi excluída. Confira a Meta antes de reenviar."
-        if avisos:
+        if avisos and is_erro:
+            detalhes_meta = "\n".join(filter(None, [detalhes_meta, *avisos]))
+        elif avisos:
             mensagem += "\n" + "\n".join(f"Aviso: {aviso}" for aviso in avisos)
         if not is_erro:
             return render_template("sucesso.html", estilos=ESTILOS_SAAS, etapas=etapas,
@@ -2359,6 +2420,7 @@ def index():
 
     return render_template_string(
         HTML_TEMPLATE, mensagem=mensagem, is_erro=is_erro, form=form_data, etapas=etapas,
+        detalhes_meta=detalhes_meta,
     )
 
 

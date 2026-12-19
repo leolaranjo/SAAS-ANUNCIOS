@@ -220,8 +220,28 @@ class Publicacao(TestCase):
         self.assertIn("Quanto investir por dia (R$)", pagina)
         self.assertIn("Por quantos dias? — opcional", pagina)
         self.assertIn("O pagamento dos anúncios é cobrado direto na sua conta da Meta (saldo ou cartão cadastrado lá).", pagina)
-        self.assertNotRegex(pagina, r'(?i)\bpix\b|cartão de crédito|cobranca|valor_total|payment-preview|name="dias"[^>]*required')
+        formulario = pagina.split("<form ", 1)[1].split("</form>", 1)[0]
+        self.assertNotRegex(formulario, r'(?i)\bpix\b|cartão de crédito|cobranca|valor_total|payment-preview|name="dias"[^>]*required')
         self.assertEqual(self.web.API_VERSION, "v24.0")
+
+    def test_recarga_nas_duas_telas(self):
+        for rota in ("/", "/meus-anuncios"):
+            pagina = self.client.get(rota).get_data(as_text=True)
+            self.assertIn('asset_id=123" target="_blank" rel="noopener noreferrer"', pagina)
+            self.assertIn("Recarregar saldo (Pix / Cartão)", pagina)
+        self.cliente["meta_ad_account_id"] = ""
+        with patch.dict(os.environ, {"META_AD_ACCOUNT_ID_2": ""}):
+            for rota in ("/", "/meus-anuncios"):
+                self.assertNotIn("billing_hub", self.client.get(rota).get_data(as_text=True))
+
+    def test_erro_de_pagamento(self):
+        erro = self.web.ErroMeta("Insufficient funds <script>teste</script>", codigo=100, http_status=400)
+        with patch.object(self.web, "criar_objeto_meta", side_effect=erro):
+            pagina = self.enviar(False)
+        self.assertIn("Confira o saldo", pagina)
+        self.assertIn("asset_id=123", pagina)
+        self.assertIn("<details><summary>Ver detalhes técnicos", pagina)
+        self.assertIn("Insufficient funds &lt;script&gt;", pagina)
 
     def test_falha_contagem_nao_cria(self):
         self.paginas["20/ads"] = {"data": [], "paging": {"next": "sem cursor"}}

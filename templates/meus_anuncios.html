@@ -49,6 +49,7 @@
   </header>
   <section>
     <h1>Meus Anúncios</h1>
+    {% include "recarga.html" %}
     <form class="filtros">
       <label for="periodo">Período</label>
       <select id="periodo">
@@ -74,6 +75,7 @@
   </section>
 </main>
 <script>
+{% include "erro_meta.js" %}
 const endpoint = {{ url_for('api_meus_anuncios')|tojson }};
 const csrf = {{ session.csrf_anuncios|tojson }};
 const tabela = document.querySelector('tbody');
@@ -96,7 +98,7 @@ async function requisicao(url, opcoes) {
   try {
     const resposta = await fetch(url, {...opcoes, signal:controle.signal});
     const dados = await resposta.json();
-    if (!resposta.ok) return {erro:dados.erro || 'Não foi possível concluir a solicitação.'};
+    if (!resposta.ok) return {detalhes:dados.detalhes, erro:dados.erro || 'Não foi possível concluir a solicitação.'};
     return dados;
   } catch {
     return {erro:'Conexão interrompida. Atualize a lista antes de tentar novamente.'};
@@ -150,7 +152,7 @@ function mostrar(linha, ad) {
       const dados = await requisicao(endpoint, {method:'POST',headers:{'X-CSRF-Token':csrf},
         body:new URLSearchParams({id:ad.id,status:ativar ? 'ACTIVE' : 'PAUSED'})});
       if (dados.erro) {
-        aviso.textContent = dados.erro;
+        mostrarErroMeta(aviso, dados);
         mostrar(linha, ad);
         detalhe(linha.cells[5], dados.erro);
         return;
@@ -171,7 +173,7 @@ async function carregar(proxima = false) {
   else { tabela.replaceChildren(); cursor = null; mais.hidden = lista.hidden = vazio.hidden = true; }
   try {
     const dados = await requisicao(endpoint + '?' + params);
-    if (dados.erro) { aviso.textContent = dados.erro; info.textContent = ''; return; }
+    if (dados.erro) { mostrarErroMeta(aviso, dados); info.textContent = ''; return; }
     for (const ad of dados.anuncios) mostrar(tabela.insertRow(), ad);
     cursor = dados.cursor;
     mais.hidden = !cursor;
