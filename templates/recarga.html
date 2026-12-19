@@ -1,7 +1,30 @@
 {% if url_recarga %}
-<div style="margin: 12px 0 20px">
-  <a href="{{ url_recarga }}" target="_blank" rel="noopener noreferrer"
-     style="display:inline-block;padding:11px 16px;border-radius:10px;background:#244bc2;color:white;font-weight:600;text-decoration:none">Recarregar saldo (Pix / Cartão)</a>
-  <small style="display:block;margin-top:6px">Abre a central oficial da Meta -> clique em Adicionar fundos -> Pix ou Cartão.</small>
+<style>
+  #pagamento-meta {margin:16px 0 20px;padding:clamp(12px,2vw,20px);background:#f6f8ff;border:1px solid #dce3f5;border-radius:16px;color:#182241;line-height:1.5;overflow-wrap:anywhere}
+  #pagamento-meta header {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px}
+  #pagamento-meta header span {color:#46577b;font:700 .78rem system-ui;letter-spacing:.04em;text-transform:uppercase}
+  #pagamento-meta #atualizar-pagamento {cursor:pointer;border:1px solid #cdd7f0;border-radius:9px;background:white;color:#2844a9;font:600 .82rem system-ui;padding:8px 12px}
+  #pagamento-meta #atualizar-pagamento:disabled {cursor:wait;opacity:.7}
+  #pagamento-meta strong {font-size:1rem}
+  #pagamento-meta p {margin:4px 0;font-size:.9rem;color:#425171}
+  #pagamento-meta #valor-meta {font-size:1.15rem;color:#116247;font-weight:700}
+  #pagamento-meta #cupons-meta {font-weight:600;color:#384393}
+  #pagamento-meta a {margin-top:10px;display:inline-block;padding:11px 16px;border-radius:10px;background:#244bc2;color:white;font-weight:600;text-decoration:none;font-size:.94rem}
+  #pagamento-meta small {display:block;margin-top:6px;font-size:.8rem;color:#526078}
+</style>
+<div id="pagamento-meta" data-url="{{ url_for('api_pagamento') }}">
+  <header>
+    <span>Pagamento na Meta</span>
+    <button id="atualizar-pagamento" type="button" aria-label="Atualizar forma de pagamento e saldo">Atualizar</button>
+  </header>
+  <div aria-live="polite" aria-atomic="true">
+    <strong id="titulo-pagamento">Como a Meta cobra seus anúncios:</strong>
+    <div id="valor-meta"></div>
+    <p id="aviso-pagamento">O investimento é descontado diretamente pela Meta do seu saldo pré-pago (Pix) disponível ou do cartão de crédito cadastrado na sua conta de anúncios.</p>
+    <p id="cupons-meta" hidden></p>
+  </div>
+  <a href="{{ url_recarga }}" target="_blank" rel="noopener noreferrer">Recarregar saldo (Pix / Cartão)</a>
+  <small>Abre a central oficial da Meta -> clique em Adicionar fundos -> Pix ou Cartão.</small>
 </div>
+<script defer src="{{ url_for('static', filename='pagamento.js') }}"></script>
 {% endif %}

@@ -26,6 +26,7 @@ from dotenv import load_dotenv
 from werkzeug.datastructures import MultiDict
 
 from licencas import normalizar_account_id
+from pagamento import CAMPOS as CAMPOS_PAGAMENTO, CachePagamento, classificar_pagamento
 
 load_dotenv()
 
@@ -1616,6 +1617,44 @@ def recarga_cliente():
     return {}
 
 
+cache_pagamento = CachePagamento()
+
+
+def consultar_pagamento_meta(conta, token):
+    conta = normalizar_account_id(conta.lower())
+    if not re.fullmatch(r"act_[0-9]+", conta) or not token:
+        return {"estado": "neutro"}
+    try:
+        dados = consultar_objeto_meta(
+            requests.get, conta, token, "Pagamento", params={"fields": CAMPOS_PAGAMENTO},
+            timeout=(3, 5), registrar=False,
+        )
+    except ErroMeta as erro:
+        orientacao = traduzir_erro_meta(ocultar_credenciais(str(erro), token), erro.codigo,
+                                        erro.subcodigo, erro.http_status)
+        app.logger.info("Consulta de pagamento indisponível. %s", orientacao)
+        return {"estado": "neutro"}
+    perfil = classificar_pagamento(dados)
+    if perfil["estado"] == "neutro" and "funding_source_details" not in dados:
+        app.logger.info("Detalhes de pagamento ausentes. Confira a permissão MANAGE.")
+    return ocultar_credenciais(perfil, token)
+
+
+@app.get("/api/pagamento")
+@protegido
+def api_pagamento():
+    if not g.get("cliente"):
+        return jsonify(estado="neutro"), 403
+    conta, token = conta_publicacao()
+    if not conta or not token:
+        return jsonify(estado="neutro")
+    perfil = cache_pagamento.consultar(
+        g.cliente["id"], conta, token, request.args.get("atualizar") == "1",
+        lambda: consultar_pagamento_meta(conta, token),
+    )
+    return jsonify(perfil)
+
+
 @app.post("/api/paginas")
 @protegido
 def api_paginas():
@@ -1738,7 +1777,7 @@ def registrar_meta(etapa, recurso, payload, status, resposta, token):
     META_LOG.info(json.dumps(ocultar_credenciais(registro, token), ensure_ascii=False))
 
 
-def consultar_objeto_meta(metodo, recurso, token, etapa, *, timeout=15, **kwargs):
+def consultar_objeto_meta(metodo, recurso, token, etapa, *, timeout=15, registrar=True, **kwargs):
     url = f"https://graph.facebook.com/{API_VERSION}/{recurso}"
     headers = kwargs.pop("headers", {})
     headers["Authorization"] = f"Bearer {token}"
@@ -1749,17 +1788,20 @@ def consultar_objeto_meta(metodo, recurso, token, etapa, *, timeout=15, **kwargs
     try:
         resposta = metodo(url, headers=headers, timeout=timeout, allow_redirects=False, **kwargs)
     except requests.RequestException as erro:
-        registrar_meta(etapa, recurso, payload, None, {"falha": str(erro)}, token)
+        if registrar:
+            registrar_meta(etapa, recurso, payload, None, {"falha": str(erro)}, token)
         raise ErroMeta(f"{etapa}: falha na conexão com a Meta.") from None
 
     try:
         dados = resposta.json()
     except ValueError:
-        registrar_meta(etapa, recurso, payload, resposta.status_code, {"corpo": resposta.text}, token)
+        if registrar:
+            registrar_meta(etapa, recurso, payload, resposta.status_code, {"corpo": resposta.text}, token)
         raise ErroMeta(f"{etapa}: a Meta retornou uma resposta inválida (HTTP {resposta.status_code}).",
                        http_status=resposta.status_code) from None
 
-    registrar_meta(etapa, recurso, payload, resposta.status_code, dados, token)
+    if registrar:
+        registrar_meta(etapa, recurso, payload, resposta.status_code, dados, token)
     if not isinstance(dados, dict):
         raise ErroMeta(f"{etapa}: a Meta retornou uma resposta inválida.", http_status=resposta.status_code)
     erro = dados.get("error")

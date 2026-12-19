@@ -105,7 +105,7 @@ async function requisicao(url, opcoes) {
   } finally { clearTimeout(limite); }
 }
 function bloquear(valor) {
-  document.querySelectorAll('button,select').forEach(item => item.disabled = valor);
+  document.querySelectorAll('button:not(#atualizar-pagamento),select').forEach(item => item.disabled = valor);
 }
 function mostrar(linha, ad) {
   linha.replaceChildren();
