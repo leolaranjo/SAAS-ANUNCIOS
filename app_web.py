@@ -13,7 +13,7 @@ import os
 import re
 import time
 from pathlib import Path, PurePath
-from unicodedata import combining, normalize
+from localizacoes import areas_iguais, assinador_local, identidade, limpar_resultados, montar_geo_locations
 from urllib.parse import quote, quote_plus, urlsplit
 from uuid import uuid4
 from datetime import date, datetime, timedelta, timezone
@@ -61,14 +61,6 @@ EVENTOS = {
     "INITIATE_CHECKOUT": "Iniciar Finalização de Compra",
     "LEAD": "Cadastro / Lead",
 }
-ESTADOS_BR = dict(zip(
-    "AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO".split(),
-    ("Acre", "Alagoas", "Amapá", "Amazonas", "Bahia", "Ceará", "Distrito Federal",
-     "Espírito Santo", "Goiás", "Maranhão", "Mato Grosso", "Mato Grosso do Sul",
-     "Minas Gerais", "Pará", "Paraíba", "Paraná", "Pernambuco", "Piauí", "Rio de Janeiro",
-     "Rio Grande do Norte", "Rio Grande do Sul", "Rondônia", "Roraima", "Santa Catarina",
-     "São Paulo", "Sergipe", "Tocantins"),
-))
 
 HTML_TEMPLATE = """
 <!doctype html>
@@ -77,7 +69,9 @@ HTML_TEMPLATE = """
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101626">
-  <meta name="referrer" content="no-referrer">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <link rel="stylesheet" href="{{ url_for('static', filename='leaflet/leaflet.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='locais.css') }}">
   <title>Criar anúncio · Filareto Ads</title>
   <style>
     :root {
@@ -480,26 +474,8 @@ HTML_TEMPLATE = """
               </div>
             </fieldset>
 
-            <fieldset class="audience">
-              <legend>Localização</legend>
-              <div class="pair">
-                <div class="field">
-                  <label for="loc_cidade">Cidade</label>
-                  <input id="loc_cidade" name="loc_cidade" value="{{ form.loc_cidade }}" placeholder="Ex.: Maceió" maxlength="100">
-                </div>
-                <div class="field">
-                  <label for="loc_estado">Estado ou UF</label>
-                  <select id="loc_estado" name="loc_estado">
-                    <option value="">Selecione o estado</option>
-                    {% for uf, nome in form.estados.items() %}
-                      <option value="{{ uf }}"{% if form.loc_estado == uf %} selected{% endif %}>{{ nome }} ({{ uf }})</option>
-                    {% endfor %}
-                  </select>
-                </div>
-              </div>
-              <small>Informe uma cidade ou um estado. Se preencher ambos, o estado ajuda a identificar a cidade.</small>
-            </fieldset>
-            <small>Se aproveitarmos um grupo de anúncios existente, ele manterá o prazo e o orçamento atuais. O valor diário pode ser compartilhado entre anúncios.</small>
+            {% include "locais.html" %}
+            <small>Se aproveitarmos um grupo de anúncios existente, ele manterá a segmentação, o prazo e o orçamento atuais. O valor diário pode ser compartilhado entre anúncios.</small>
 
             <div class="pair">
               <div class="field">
@@ -676,6 +652,8 @@ HTML_TEMPLATE = """
 
   </div>
 
+  <script src="{{ url_for('static', filename='leaflet/leaflet.js') }}"></script>
+  <script src="{{ url_for('static', filename='locais.js') }}"></script>
   <script>
     const form = document.querySelector('#campaign-form');
     const dailyBudget = form.elements.orcamento_diario;
@@ -937,7 +915,7 @@ HTML_TEMPLATE = """
       }
       titulo.focus();
     };
-    const locationPreview = document.querySelector('#location-preview');
+
     const submit = form.querySelector('[type="submit"]');
     const submitLabel = document.querySelector('#submit-label');
     const publicationStatus = form.elements.status_publicacao;
@@ -952,17 +930,8 @@ HTML_TEMPLATE = """
     const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
     const date = new Intl.DateTimeFormat('pt-BR');
 
-    function updateAudience() {
-      const city = form.elements.loc_cidade;
-      const region = form.elements.loc_estado;
-      const location = [city.value.trim(), region.value.trim()].filter(Boolean).join(' / ');
-      city.setCustomValidity(location ? '' : 'Informe a cidade ou o estado.');
-      locationPreview.textContent = location || '—';
-    }
-
     function updatePreview() {
       updateObjective();
-      updateAudience();
       const duration = days.valueAsNumber;
       const amount = dailyBudget.valueAsNumber;
       const validDays = Number.isInteger(duration) && duration > 0;
@@ -2007,12 +1976,6 @@ def configurar_objetivo(form, page_id, token, *, avisos):
     return objetivo_meta, conjunto, (link, cta, instagram_id)
 
 
-def normalizar_local(valor):
-    return "".join(
-        char for char in normalize("NFKD", valor.casefold()) if not combining(char)
-    ).strip()
-
-
 def paginas_meta(recurso, token, campos, etapa):
     """Só termina sem resultados se a Meta confirmou a última página."""
     params = {"fields": campos, "limit": 100}
@@ -2033,36 +1996,52 @@ def paginas_meta(recurso, token, campos, etapa):
         params["after"] = cursor
 
 
-def resolver_publico(form, token):
-    cidade = form["loc_cidade"]
-    estado = ESTADOS_BR.get(form["loc_estado"].upper(), form["loc_estado"])
-    tipo = "city" if cidade else "region"
-    nome = cidade or estado
-    encontrados = {}
-    resposta = consultar_objeto_meta(requests.get, "search", token, "Localização", params={
-        "type": "adgeolocation", "q": nome, "country_code": "BR",
-        "location_types": json.dumps([tipo]), "limit": 100,
-    })
-    for item in resposta.get("data") or []:
-        if item.get("type") != tipo or item.get("country_code") != "BR" or not item.get("key"):
-            continue
-        if normalizar_local(item.get("name", "")) != normalizar_local(nome):
-            continue
-        regiao = item.get("region") or ""
-        regiao = ESTADOS_BR.get(regiao.upper(), regiao)
-        if cidade and estado and normalizar_local(regiao) != normalizar_local(estado):
-            continue
-        encontrados[str(item["key"])] = item
-    if not encontrados:
-        raise ErroMeta("Localização não confirmada na Meta. Confira a cidade e a UF.")
-    if len(encontrados) > 1 or (resposta.get("paging") or {}).get("next"):
-        raise ErroMeta("Localização ambígua. Informe o nome completo e a UF da cidade.")
-    chave, local = next(iter(encontrados.items()))
-    rotulo = local["name"]
-    if cidade and local.get("region"):
-        rotulo += " / " + local["region"]
-    area = "cities" if cidade else "regions"
-    return {"geo_locations": {area: [{"key": chave}]}}, rotulo
+def assinatura_cliente():
+    return assinador_local(app.secret_key, g.cliente["id"] if g.get("cliente") else "admin",
+                           conta_publicacao()[0])
+
+
+@app.get("/api/localizacoes")
+@protegido
+def api_localizacoes():
+    if not g.get("cliente"):
+        return jsonify(erro="Entre com seu acesso de cliente."), 403
+    termo = " ".join(request.args.get("q", "").split())
+    if not 2 <= len(termo) <= 100:
+        return jsonify(erro="Digite de 2 a 100 caracteres."), 400
+    conta, token = conta_publicacao()
+    if not conta or not token:
+        return jsonify(erro="Peça ao suporte para conectar a conta de anúncios."), 409
+    try:
+        resposta = consultar_objeto_meta(requests.get, "search", token, "Localização", params={
+            "type": "adgeolocation", "q": termo, "country_code": "BR",
+            "location_types": json.dumps(["city", "region"]), "limit": 50,
+        })
+    except ErroMeta as erro:
+        detalhes = ocultar_credenciais(str(erro), token)
+        return jsonify(erro=traduzir_erro_meta(detalhes, erro.codigo, erro.subcodigo, erro.http_status),
+                       detalhes=detalhes), 502
+    if not isinstance(resposta.get("data"), list):
+        return jsonify(erro="A Meta não confirmou a busca. Tente novamente."), 502
+    locais = limpar_resultados(resposta["data"])
+    assinador = assinatura_cliente()
+    for local in locais:
+        local["assinatura"] = assinador.get_signature(identidade(local)).decode()
+    return jsonify(locais)
+
+
+def validar_locais(campos):
+    valores = campos.getlist("localizacoes")
+    if not valores:
+        raise ValueError("Selecione pelo menos uma localização para anunciar.")
+    if len(valores) != 1 or len(valores[0]) > 250000:
+        raise ValueError("Seleção de localizações inválida.")
+    try:
+        itens = json.loads(valores[0])
+    except (ValueError, RecursionError):
+        raise ValueError("Seleção de localizações inválida.") from None
+    geo, nome = montar_geo_locations(itens, assinatura_cliente())
+    return itens, {"geo_locations": geo}, nome
 
 
 def nome_para_resumo(item):
@@ -2094,12 +2073,7 @@ def mesma_area(targeting, publico):
     geo = targeting.get("geo_locations")
     if not isinstance(geo, dict):
         raise ErroMeta("Não foi possível validar a localização de um conjunto.")
-    area, locais = next(iter(publico["geo_locations"].items()))
-    # A Meta inclui metadados e raio na resposta. A chave identifica a cidade/região.
-    if any(v for k, v in geo.items() if k not in (area, "location_types")):
-        return False
-    atual = geo.get(area) or []
-    return len(atual) == 1 and str(atual[0]["key"]) == locais[0]["key"]
+    return not targeting.get("excluded_geo_locations") and areas_iguais(geo, publico["geo_locations"])
 
 
 LIMITE_ATIVOS = 5
@@ -2187,7 +2161,6 @@ def ler_formulario(campos):
         "status_publicacao": "ACTIVE" if campos.getlist("status_publicacao") == ["ACTIVE"] else "PAUSED",
         "page_id": pagina or campos.get("page_id", "").strip(),
         "default_page_id": pagina,
-        "estados": ESTADOS_BR,
         "titulo_anuncio": campos.get("titulo_anuncio", "").strip(),
         "texto_principal": campos.get("texto_principal", "").strip(),
         "link_destino": campos.get("link_destino", "").strip(),
@@ -2202,8 +2175,7 @@ def ler_formulario(campos):
         "eventos": EVENTOS,
         "cta": campos.get("cta", "SHOP_NOW").strip(),
         "opcoes_cta": OPCOES_CTA,
-        "loc_cidade": " ".join(campos.get("loc_cidade", "").split()),
-        "loc_estado": " ".join(campos.get("loc_estado", "").split()),
+        "localizacoes": [],
         "orcamento_diario": campos.get("orcamento_diario", ""),
         "dias": campos.get("dias", ""),
     }
@@ -2232,8 +2204,7 @@ def index():
     if request.method == "POST":
         status_publicacao = form_data["status_publicacao"]
         try:
-            if not (form_data["loc_cidade"] or form_data["loc_estado"]):
-                raise ValueError("Informe a cidade ou o estado.")
+            form_data["localizacoes"], publico, local = validar_locais(request.form)
             validar_objetivo(form_data)
         except ValueError as erro:
             return render_template_string(
@@ -2310,7 +2281,6 @@ def index():
         etapa_atual = None
         try:
             objetivo_meta, conjunto, destino = configurar_objetivo(form_data, page_id, token, avisos=avisos)
-            publico, local = resolver_publico(form_data, token)
             if destino[2]:
                 publico["publisher_platforms"] = ["instagram"]
             with reservar_publicacao(account_id, objetivo_meta):

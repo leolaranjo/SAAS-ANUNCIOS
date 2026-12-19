@@ -1,0 +1,21 @@
+<fieldset class="audience" id="locais" data-url="{{ url_for('api_localizacoes') }}" data-brasil="{{ url_for('static', filename='brasil.json') }}">
+  <legend>Localização</legend>
+  <input type="hidden" id="localizacoes" name="localizacoes" value='{{ form.localizacoes|tojson }}'>
+  <div class="geo-top">
+    <label for="buscar-local">Onde seu anúncio vai aparecer?</label>
+    <button type="button" id="todo-br" aria-pressed="false">Brasil inteiro</button>
+  </div>
+  <div class="field" {% if not g.cliente %}hidden{% endif %}>
+    <input type="search" id="buscar-local" maxlength="100" placeholder="Buscar cidade ou estado" autocomplete="off" aria-label="Buscar cidade ou estado" aria-controls="sugestoes">
+    <div id="sugestoes"></div>
+  </div>
+  <div id="geo-status" role="status"></div>
+  <div id="selecionados"></div>
+  <div id="br-aviso" hidden>Seu anúncio será exibido para todo o Brasil. Adicionar uma cidade, estado ou pino substitui essa seleção.</div>
+  <div class="geo-top">
+    <small>Toque no mapa para adicionar um pino. Arraste o pino para movê-lo.</small>
+    <button type="button" id="ver-br">Ver Brasil</button>
+  </div>
+  <div id="mapa" aria-label="Mapa para escolher pinos no Brasil"></div>
+  <small>Estados cobrem todo o território estadual. Cidades sem coordenadas na Meta continuam selecionadas mesmo sem marcador.</small>
+</fieldset>

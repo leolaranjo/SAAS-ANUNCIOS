@@ -1,5 +1,6 @@
 """Testes de publicação sem acesso à Meta, ao .env ou ao banco de produção."""
 import importlib.util
+import json
 import os
 from contextlib import nullcontext
 from io import BytesIO
@@ -32,7 +33,7 @@ class Publicacao(TestCase):
         self.camp = dict(id="10", account_id="123", objective="OUTCOME_TRAFFIC",
                          status="PAUSED", name="Campanha antiga", daily_budget="3000")
         self.grupo = dict(id="20", campaign_id="10", status="ACTIVE", name="Grupo 1",
-                          targeting={"geo_locations": {"cities": [{"key": "55"}]}})
+                          targeting={"geo_locations": {"cities": [{"key": "55", "radius": 17, "distance_unit": "kilometer"}]}})
         self.cidade = dict(key="55", country_code="BR", type="city", name="Maceió", region="Alagoas")
         self.paginas = {
             "search": {"data": [self.cidade]},
@@ -65,8 +66,14 @@ class Publicacao(TestCase):
         return {"campaigns": "11", "adsets": "21", "adcreatives": "31", "ads": "41"}[recurso]
 
     def enviar(self, sucesso=True, **opcoes):
+        local = dict(self.paginas["search"]["data"][0])
+        conta = "act_123" if self.cliente.get("meta_ad_account_id") else ""
+        assinador = self.web.assinador_local(self.web.app.secret_key, 2, conta)
+        local["assinatura"] = assinador.get_signature(self.web.identidade(local)).decode()
+        if local["type"] == "city":
+            local["radius"] = 17
         campos = dict(objetivo="whatsapp", whatsapp_modo="link_direto", whatsapp_numero="11999999999",
-                      orcamento_diario="30", dias="10", loc_cidade="Maceio", loc_estado="AL",
+                      orcamento_diario="30", dias="10", localizacoes=json.dumps([local]),
                       page_id="777", titulo_anuncio="Teste", texto_principal="Teste", status_publicacao="ACTIVE",
                       criativo_arquivo=(BytesIO(b"video"), "arquivo.mp4"))
         campos.update(opcoes)
@@ -87,8 +94,8 @@ class Publicacao(TestCase):
         self.assertIn('value="11999999999"', pagina)
         self.assertIn('id="page-panel" aria-labelledby="creative-title" hidden', pagina)
         self.assertIn('data-default="777"', pagina)
-        self.assertEqual(pagina.count('<option value="AL"'), 1)
-        self.assertEqual(len(self.web.ESTADOS_BR), 27)
+        self.assertIn('id="buscar-local"', pagina)
+        self.assertIn('id="mapa"', pagina)
         with patch.object(self.web, "montar_criativo", return_value={}) as montar:
             self.enviar(page_id="888", whatsapp_numero="21999999999")
             self.assertEqual(montar.call_args.args[2], "777")
@@ -167,7 +174,7 @@ class Publicacao(TestCase):
     def test_estado_diferente_e_orcamento_conjunto(self):
         self.camp.pop("daily_budget")
         self.paginas["search"]["data"] = [dict(self.cidade, type="region", name="Alagoas")]
-        self.enviar(loc_cidade="")
+        self.enviar()
         self.assertEqual(self.criados["adsets"]["targeting"], {"geo_locations":{"regions":[{"key":"55"}]}})
         self.assertEqual(self.criados["adsets"]["daily_budget"], 3000)
 
@@ -248,8 +255,9 @@ class Publicacao(TestCase):
         self.enviar(False)
         self.assertFalse(self.criados)
 
-    def test_uf_incorreta_nao_amplia_para_brasil(self):
-        self.enviar(False, loc_estado="SP")
+    def test_regiao_adulterada_nao_amplia_para_brasil(self):
+        local = self.client.get("/api/localizacoes?q=Maceio").get_json()[0]
+        self.enviar(False, localizacoes=json.dumps([dict(local, region="SP", radius=17)]))
         self.assertFalse(self.criados)
 
     def test_sem_conta_nao_usa_conta_global(self):

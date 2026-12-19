@@ -1,0 +1,22 @@
+#locais { display:grid; gap:10px; min-width:0; grid-template-columns:minmax(0,1fr); }
+#locais [hidden] { display:none }
+#locais button { background:#eef1ff; color:#303b9a; font:600 .82rem system-ui; padding:9px 11px; border:0; border-radius:10px; cursor:pointer; }
+#locais button:hover, #locais [aria-pressed=true] { background:#383baa; color:white }
+.geo-top { display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:.86rem; font-weight:600 }
+.geo-top button { flex-shrink:0 }
+#locais small { font-weight:400; color:#526078; line-height:1.45; font-size:.8rem }
+#sugestoes { max-height:200px; overflow:auto; }
+#locais #sugestoes button { width:100%; text-align:left; margin-bottom:3px }
+#locais :is(#geo-status,#selecionados,#sugestoes):empty { display:none }
+#geo-status, #br-aviso { font-size:.84rem; overflow-wrap:anywhere; color:#3c4686; }
+#geo-status.erro { color:#9d2338 }
+#br-aviso { background:#fff6dc; color:#774d00; padding:12px; border-radius:10px; }
+.geo-chip { background:#f4f6ff; border:1px solid #dce2fc; border-radius:14px; padding:7px 10px; margin:4px 0; font-size:.83rem; color:#1d2860 }
+.geo-chip strong { overflow-wrap:anywhere; }
+#locais .geo-chip button { font-size:1.1rem; padding:5px 11px }
+.geo-chip label { display:flex; align-items:center; gap:10px; white-space:nowrap; font-size:.8rem }
+.geo-chip input { min-width:0; flex:1; accent-color:#3153dc; height:32px }
+.geo-chip output { min-width:44px; text-align:right; font-weight:700 }
+#mapa { height:clamp(260px,40vh,390px); isolation:isolate; background:#e8edf6; border-radius:12px; width:100% }
+#mapa .leaflet-control-attribution { font-size:10px; }
+@media(max-width:480px) { #locais { padding:0 8px 10px } .geo-top { flex-wrap:wrap } .geo-top small { flex:1 } }
